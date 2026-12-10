@@ -1,0 +1,462 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import type { Bill, MenuId, ShopData } from './types/shop';
+import {
+  api,
+  setOnSessionExpired,
+  setSessionToken,
+} from './services/apiClient';
+import { initGoogleAuth, signOutGoogle } from './services/googleAuth';
+import { LoginScreen } from './components/LoginScreen';
+import { ToastContainer, type ToastMessage } from './components/ui/CommonUI';
+import {
+  computeLoadsWithStatus,
+  downloadCsvRows,
+  getTodayISO,
+  niceDate,
+} from './utils/calculations';
+import { DashboardView } from './components/views/DashboardView';
+import {
+  PurchasesView,
+  StockBalanceView,
+} from './components/views/StockAndPurchasesViews';
+import {
+  BillModal,
+  BillTxView,
+  BillingView,
+  LoadsView,
+} from './components/views/LoadsAndBillsViews';
+import {
+  ClaimsView,
+  CollectionsView,
+  ExpensesView,
+} from './components/views/CollectionsClaimsExpensesViews';
+import {
+  SalesProfitReportView,
+  StockReportView,
+} from './components/views/ReportsViews';
+import {
+  BackupRestoreView,
+  DataManagementView,
+  SettingsView,
+} from './components/views/AdminViews';
+
+interface MenuItem {
+  id: MenuId;
+  navLabel: string;
+  pageTitle: string;
+}
+
+const MENU_ITEMS: MenuItem[] = [
+  { id: 'dashboard', navLabel: '▦ ภาพรวม', pageTitle: 'ภาพรวมร้าน' },
+  { id: 'stock', navLabel: '▤ 2. สต็อก', pageTitle: '2. สต็อกคงเหลือ' },
+  { id: 'purchases', navLabel: '＋ บันทึกซื้อ', pageTitle: 'บันทึกซื้อสินค้า' },
+  { id: 'loads', navLabel: '🚚 ขึ้นรถ (ตัดสต็อก)', pageTitle: 'ขึ้นรถ (ตัดสต็อก)' },
+  { id: 'billing', navLabel: '🧾 ตัดบิลกลับ', pageTitle: 'ตัดบิลกลับจากขึ้นรถ' },
+  { id: 'billTx', navLabel: '☰ รายการตัดบิล', pageTitle: 'รายการตัดบิล (แต่ละ transaction)' },
+  { id: 'collections', navLabel: '💰 เก็บเงิน', pageTitle: 'เก็บเงินตามบิล' },
+  { id: 'expenses', navLabel: '💸 ค่าใช้จ่ายอื่นๆ', pageTitle: 'ค่าใช้จ่ายอื่นๆ' },
+  { id: 'claims', navLabel: '♧ เคลมของเสีย', pageTitle: 'เคลมของเสีย' },
+  { id: 'reports', navLabel: '▥ รายงานสต็อก', pageTitle: 'รายงานสต็อกแบบสมุด' },
+  { id: 'sales', navLabel: '฿ รายงานขาย', pageTitle: 'รายงานขาย / กำไร' },
+  { id: 'settings', navLabel: '⚙ ตั้งค่า', pageTitle: 'ตั้งค่าข้อมูล' },
+  { id: 'storage', navLabel: '💾 จัดการข้อมูล', pageTitle: 'จัดการพื้นที่ข้อมูล' },
+  { id: 'backup', navLabel: '⇧ สำรองข้อมูล', pageTitle: 'สำรองและกู้คืนข้อมูล' },
+];
+
+export default function App() {
+  const [authState, setAuthState] = useState<{
+    authenticated: boolean;
+    email: string;
+    expiresAt: number;
+  }>({ authenticated: false, email: '', expiresAt: 0 });
+
+  const [activeMenu, setActiveMenu] = useState<MenuId>('dashboard');
+  const [shopData, setShopData] = useState<ShopData | null>(null);
+  const [loadingData, setLoadingData] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Cross-menu V4 workflows
+  const [preloadProductForLoad, setPreloadProductForLoad] = useState<string>('');
+  const [billModalState, setBillModalState] = useState<{
+    loadId: string;
+    editBill?: Bill | null;
+  } | null>(null);
+  const [prefillCollectBill, setPrefillCollectBill] = useState<{
+    billNo: string;
+    billDate: string;
+  } | null>(null);
+  const [editingLegacyBillId, setEditingLegacyBillId] = useState<string | null>(null);
+
+  const notify = useCallback(
+    (type: ToastMessage['type'], text: string) => {
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev, { id, type, text }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    []
+  );
+
+  const handleLogout = useCallback(
+    async (expired = false) => {
+      try {
+        await api.logout();
+      } catch {
+        // ignore
+      }
+      setSessionToken(null);
+      try {
+        await signOutGoogle();
+      } catch {
+        // ignore
+      }
+      setAuthState({ authenticated: false, email: '', expiresAt: 0 });
+      setShopData(null);
+      if (expired) {
+        notify('warning', 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+      } else {
+        notify('info', 'ออกจากระบบเรียบร้อยแล้ว');
+      }
+    },
+    [notify]
+  );
+
+  useEffect(() => {
+    setOnSessionExpired(() => {
+      handleLogout(true);
+    });
+    const unsubscribe = initGoogleAuth(
+      undefined,
+      () => {
+        setSessionToken(null);
+        setAuthState((prev) =>
+          prev.authenticated ? { authenticated: false, email: '', expiresAt: 0 } : prev
+        );
+      }
+    );
+    return () => {
+      setOnSessionExpired(null);
+      unsubscribe();
+    };
+  }, [handleLogout]);
+
+  useEffect(() => {
+    if (!authState.authenticated || !authState.expiresAt) return;
+    const timer = setInterval(() => {
+      if (Date.now() >= authState.expiresAt) {
+        handleLogout(true);
+      }
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [authState.authenticated, authState.expiresAt, handleLogout]);
+
+  const fetchShopData = useCallback(async () => {
+    setLoadingData(true);
+    setLoadError(null);
+    try {
+      const data = await api.getShopData();
+      setShopData(data);
+    } catch (err: unknown) {
+      const msg = (err as Error).message || 'โหลดข้อมูลจาก Google Sheets ไม่สำเร็จ';
+      setLoadError(msg);
+      notify('error', msg);
+    } finally {
+      setLoadingData(false);
+    }
+  }, [notify]);
+
+  const handleAuthenticated = async (info: {
+    email: string;
+    expiresAt: number;
+    createdNewSpreadsheet: boolean;
+  }) => {
+    setAuthState({
+      authenticated: true,
+      email: info.email,
+      expiresAt: info.expiresAt,
+    });
+    if (info.createdNewSpreadsheet) {
+      notify('success', 'สร้าง Google Spreadsheet ใหม่พร้อม 11 แท็บเรียบร้อยแล้ว');
+    } else {
+      notify('success', 'เข้าสู่ระบบและเชื่อมต่อ Google Sheets สำเร็จ');
+    }
+    await fetchShopData();
+  };
+
+  if (!authState.authenticated) {
+    return (
+      <>
+        <LoginScreen onAuthenticated={handleAuthenticated} />
+        <ToastContainer
+          toasts={toasts}
+          onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))}
+        />
+      </>
+    );
+  }
+
+  const currentMenuObj = MENU_ITEMS.find((m) => m.id === activeMenu) || MENU_ITEMS[0];
+
+  const selectMenu = (id: MenuId, productIdForLoad?: string) => {
+    setActiveMenu(id);
+    setPreloadProductForLoad(productIdForLoad || '');
+    if (id !== 'collections') {
+      setEditingLegacyBillId(null);
+    }
+  };
+
+  const handleExportLoadsCsv = () => {
+    if (!shopData) return;
+    const prodMap = new Map(shopData.products.map((p) => [p.id, p.name]));
+    const custMap = new Map(shopData.customers.map((c) => [c.id, c.name]));
+    const loadsWithStatus = computeLoadsWithStatus(shopData.loads, shopData.bills);
+    const rows: (string | number)[][] = [
+      ['วันที่', 'ประเภท', 'สินค้า', 'ลูกค้า', 'ขึ้นรถ กก.', 'ตัดบิลแล้ว', 'เหลือ', 'สถานะ', 'รถ', 'หมายเหตุ'],
+      ...loadsWithStatus.map((r) => [
+        r.date || '',
+        r.loadType || 'ส่งลูกค้า',
+        prodMap.get(r.productId) || 'ไม่พบสินค้า',
+        custMap.get(r.customerId) || '-',
+        r.totalKg,
+        r.billedKg,
+        r.remainingKg,
+        r.status,
+        r.vehicle || '',
+        r.note || '',
+      ]),
+    ];
+    if (rows.length <= 1) rows.push(['(ยังไม่มีข้อมูล)']);
+    downloadCsvRows(rows, `loads-${getTodayISO()}.csv`);
+  };
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand">
+          🧄 หอม &amp; กระเทียม
+          <small>
+            ซื้อ → ขึ้นรถ → ตัดบิล → เก็บเงิน · Google Sheets
+            <span className="block mt-1 opacity-80">{authState.email}</span>
+          </small>
+        </div>
+        <nav className="nav">
+          {MENU_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={activeMenu === item.id ? 'active' : ''}
+              onClick={() => selectMenu(item.id)}
+            >
+              {item.navLabel}
+            </button>
+          ))}
+        </nav>
+      </aside>
+
+      <main className="main">
+        <div className="top">
+          <div>
+            <h1>{currentMenuObj.pageTitle}</h1>
+            <div className="muted">วันที่ {niceDate(getTodayISO())}</div>
+          </div>
+          <div className="quick-actions no-print">
+            <button
+              type="button"
+              className="v4-btn secondary"
+              onClick={handleExportLoadsCsv}
+              disabled={!shopData}
+            >
+              ส่งออกขึ้นรถ CSV
+            </button>
+            <button
+              type="button"
+              className="v4-btn secondary"
+              onClick={fetchShopData}
+              disabled={loadingData}
+            >
+              {loadingData ? 'กำลังซิงก์...' : 'ซิงก์ Google Sheets'}
+            </button>
+            <button
+              type="button"
+              className="v4-btn secondary"
+              onClick={() => handleLogout(false)}
+            >
+              ออกจากระบบ
+            </button>
+          </div>
+        </div>
+
+        {loadingData && !shopData ? (
+          <div className="panel">
+            <div className="empty">กำลังโหลดข้อมูลทั้งหมดจาก Google Sheets...</div>
+          </div>
+        ) : loadError && !shopData ? (
+          <div className="panel">
+            <div className="notice bad">{loadError}</div>
+            <div className="flex flex-wrap gap-2 mt-3">
+              <button type="button" className="v4-btn" onClick={fetchShopData}>
+                ลองโหลดใหม่อีกครั้ง
+              </button>
+              <button
+                type="button"
+                className="v4-btn secondary"
+                onClick={() => handleLogout(false)}
+              >
+                เข้าสู่ระบบด้วย Google ใหม่
+              </button>
+            </div>
+          </div>
+        ) : shopData ? (
+          <>
+            {activeMenu === 'dashboard' && (
+              <DashboardView
+                data={shopData}
+                onNavigate={(target, productId) => selectMenu(target, productId)}
+                onOpenBillModal={(loadId) => setBillModalState({ loadId })}
+                onGoCollectGroup={(billNo, billDate) => {
+                  setPrefillCollectBill({ billNo, billDate });
+                  selectMenu('collections');
+                }}
+              />
+            )}
+            {activeMenu === 'stock' && (
+              <StockBalanceView
+                data={shopData}
+                onNavigate={(target, productId) => selectMenu(target, productId)}
+              />
+            )}
+            {activeMenu === 'purchases' && (
+              <PurchasesView
+                data={shopData}
+                onNavigate={(target) => selectMenu(target)}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'loads' && (
+              <LoadsView
+                data={shopData}
+                preloadProductId={preloadProductForLoad}
+                onClearPreloadProduct={() => setPreloadProductForLoad('')}
+                onNavigate={(target) => selectMenu(target)}
+                onOpenBillModal={(loadId) => setBillModalState({ loadId })}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'billing' && (
+              <BillingView
+                data={shopData}
+                onNavigate={(target) => selectMenu(target)}
+                onOpenBillModal={(loadId, editBill) => setBillModalState({ loadId, editBill })}
+                onGoCollect={(billNo, billDate) => {
+                  setPrefillCollectBill({ billNo, billDate });
+                  selectMenu('collections');
+                }}
+                onEditLegacyBill={(billId) => {
+                  setEditingLegacyBillId(billId);
+                  selectMenu('collections');
+                }}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'billTx' && (
+              <BillTxView
+                data={shopData}
+                onNavigate={(target) => selectMenu(target)}
+                onOpenBillModal={(loadId, editBill) => setBillModalState({ loadId, editBill })}
+                onGoCollect={(billNo, billDate) => {
+                  setPrefillCollectBill({ billNo, billDate });
+                  selectMenu('collections');
+                }}
+                onEditLegacyBill={(billId) => {
+                  setEditingLegacyBillId(billId);
+                  selectMenu('collections');
+                }}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'collections' && (
+              <CollectionsView
+                data={shopData}
+                prefillBill={prefillCollectBill}
+                editingLegacyBillId={editingLegacyBillId}
+                onClearPrefill={() => setPrefillCollectBill(null)}
+                onClearEditingLegacyBill={() => setEditingLegacyBillId(null)}
+                onNavigate={(target) => selectMenu(target)}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'expenses' && (
+              <ExpensesView
+                data={shopData}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'claims' && (
+              <ClaimsView
+                data={shopData}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'reports' && <StockReportView data={shopData} />}
+            {activeMenu === 'sales' && <SalesProfitReportView data={shopData} />}
+            {activeMenu === 'settings' && (
+              <SettingsView
+                data={shopData}
+                onRefresh={fetchShopData}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'storage' && (
+              <DataManagementView
+                data={shopData}
+                onRefresh={fetchShopData}
+                onGoBackup={() => selectMenu('backup')}
+                notify={notify}
+              />
+            )}
+            {activeMenu === 'backup' && (
+              <BackupRestoreView
+                data={shopData}
+                onRefresh={fetchShopData}
+                onGoStorage={() => selectMenu('storage')}
+                notify={notify}
+              />
+            )}
+          </>
+        ) : null}
+
+        <div className="footer-note no-print">
+          บันทึกและอ่านข้อมูลออนไลน์ 100% บน Google Sheets ของบัญชี {authState.email} (ไม่พักข้อมูลไว้ที่เครื่อง) · ควรสำรอง JSON เป็นประจำ · เช็คสถานะแท็บได้ที่ จัดการข้อมูล
+        </div>
+      </main>
+
+      {shopData && billModalState && (
+        <BillModal
+          data={shopData}
+          loadId={billModalState.loadId}
+          editBill={billModalState.editBill || null}
+          onClose={() => setBillModalState(null)}
+          onSaved={async () => {
+            setBillModalState(null);
+            await fetchShopData();
+          }}
+          notify={notify}
+        />
+      )}
+
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))}
+      />
+    </div>
+  );
+}

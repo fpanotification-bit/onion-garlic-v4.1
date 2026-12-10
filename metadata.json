@@ -1,0 +1,6 @@
+{
+  "name": "หอม & กระเทียม — ระบบจัดการร้าน",
+  "description": "ระบบจัดการร้านหอมหัวใหญ่และกระเทียม ซื้อสินค้า สต็อก ขึ้นรถ ตัดบิล เก็บเงิน และรายรับรายจ่าย เชื่อมต่อ Google Sheets",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
