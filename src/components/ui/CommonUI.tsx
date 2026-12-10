@@ -24,12 +24,12 @@ export const ToastContainer: React.FC<{
       {toasts.map((t) => {
         const styles =
           t.type === 'success'
-            ? 'bg-emerald-900 text-white border-emerald-700'
+            ? 'bg-[#0F766E] text-white border-[#0D625B]'
             : t.type === 'error'
-              ? 'bg-red-900 text-white border-red-700'
+              ? 'bg-[#C0392B] text-white border-[#A32F23]'
               : t.type === 'warning'
-                ? 'bg-amber-900 text-white border-amber-700'
-                : 'bg-slate-900 text-white border-slate-700';
+                ? 'bg-[#9A5B13] text-white border-[#7F4A0E]'
+                : 'bg-[#4B4256] text-white border-[#3B3345]';
         const Icon =
           t.type === 'success'
             ? CheckCircle2
@@ -81,22 +81,22 @@ export const Modal: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4 overflow-y-auto"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#241F2B]/55 p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >
       <div
-        className={`bg-white border border-[#DCE3DA] rounded-2xl w-full ${maxWidthClass} shadow-xl overflow-hidden my-auto`}
+        className={`bg-white border border-[#ECE7E1] rounded-[22px] w-full ${maxWidthClass} shadow-[0_24px_60px_rgba(59,48,72,0.18)] overflow-hidden my-auto`}
       >
-        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#E8EDE6] bg-[#FAFBF9]">
+        <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-[#ECE7E1] bg-[#FAF8F5]">
           <div>
-            <h3 className="text-lg font-semibold text-[#17231A]">{title}</h3>
-            {subtitle && <p className="text-xs text-[#556659] mt-0.5">{subtitle}</p>}
+            <h3 className="text-lg font-bold text-[#241F2B]">{title}</h3>
+            {subtitle && <p className="text-xs text-[#766E80] mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#556659] hover:text-[#17231A] hover:bg-[#ECF1EA] transition-colors"
+            className="p-1.5 rounded-lg text-[#766E80] hover:text-[#241F2B] hover:bg-[#EFEAE4] transition-colors"
             aria-label="ปิดหน้าต่าง"
           >
             <X className="w-5 h-5" />
@@ -132,32 +132,32 @@ export const ConfirmModal: React.FC<{
   if (!open) return null;
   const btnStyle =
     variant === 'danger'
-      ? 'bg-red-700 hover:bg-red-800 text-white'
+      ? 'bg-[#C0392B] hover:bg-[#A32F23] text-white'
       : variant === 'warning'
-        ? 'bg-amber-700 hover:bg-amber-800 text-white'
-        : 'bg-[#1B4D32] hover:bg-[#143A24] text-white';
+        ? 'bg-[#9A5B13] hover:bg-[#7F4A0E] text-white'
+        : 'bg-[#4B4256] hover:bg-[#5B5168] text-white';
 
   return (
     <Modal open={open} onClose={onCancel} title={title} maxWidthClass="max-w-md">
       <div className="space-y-5">
-        <div className="flex items-start gap-3 text-sm text-[#2D3B30] leading-relaxed">
+        <div className="flex items-start gap-3 text-sm text-[#493F52] leading-relaxed">
           <AlertTriangle
             className={`w-5 h-5 shrink-0 mt-0.5 ${
               variant === 'danger'
-                ? 'text-red-600'
+                ? 'text-[#C0392B]'
                 : variant === 'warning'
-                  ? 'text-amber-600'
-                  : 'text-[#1B4D32]'
+                  ? 'text-[#9A5B13]'
+                  : 'text-[#4B4256]'
             }`}
           />
           <p className="whitespace-pre-line">{message}</p>
         </div>
-        <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#E8EDE6]">
+        <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#ECE7E1]">
           <button
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="px-4 py-2 text-sm font-medium rounded-lg border border-[#CFD8CD] text-[#2D3B30] hover:bg-[#F3F6F2] transition-colors disabled:opacity-50"
+            className="px-4 py-2 text-sm font-medium rounded-xl border border-[#DFD8CF] text-[#241F2B] hover:bg-[#FAF8F5] transition-colors disabled:opacity-50"
           >
             {cancelLabel}
           </button>
@@ -165,7 +165,7 @@ export const ConfirmModal: React.FC<{
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors disabled:opacity-50 ${btnStyle}`}
+            className={`px-4 py-2 text-sm font-semibold rounded-xl transition-colors disabled:opacity-50 ${btnStyle}`}
           >
             {busy ? 'กำลังดำเนินการ...' : confirmLabel}
           </button>
@@ -178,7 +178,7 @@ export const ConfirmModal: React.FC<{
 export const StatusBadge: React.FC<{
   status: string;
 }> = ({ status }) => {
-  let style = 'bg-slate-100 text-slate-700 border-slate-200';
+  let style = 'bg-[#F5F2ED] text-[#493F52] border-[#ECE7E1]';
   let Icon = Clock;
 
   if (
@@ -188,7 +188,7 @@ export const StatusBadge: React.FC<{
     status === 'ชดเชยแล้ว' ||
     status === 'ใช้งาน'
   ) {
-    style = 'bg-emerald-50 text-emerald-800 border-emerald-200';
+    style = 'bg-[#DAF3EB] text-[#0F766E] border-[#B6E6D8]';
     Icon = CheckCircle2;
   } else if (
     status === 'เก็บบางส่วน' ||
@@ -196,7 +196,7 @@ export const StatusBadge: React.FC<{
     status === 'รอดำเนินการ' ||
     status === 'รอตัดบิล'
   ) {
-    style = 'bg-amber-50 text-amber-800 border-amber-200';
+    style = 'bg-[#FEF3C7] text-[#92400E] border-[#F6DF9D]';
     Icon = Clock;
   } else if (
     status === 'ยังไม่เก็บ' ||
@@ -205,13 +205,13 @@ export const StatusBadge: React.FC<{
     status === 'ไม่อนุมัติ' ||
     status === 'ปิดใช้งาน'
   ) {
-    style = 'bg-red-50 text-red-800 border-red-200';
+    style = 'bg-[#FDECEB] text-[#C0392B] border-[#F5C9C6]';
     Icon = AlertTriangle;
   }
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md border text-xs font-medium whitespace-nowrap ${style}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-xs font-medium whitespace-nowrap ${style}`}
     >
       <Icon className="w-3.5 h-3.5 shrink-0" />
       <span>{status}</span>
@@ -225,14 +225,14 @@ export const EmptyState: React.FC<{
   actionLabel?: string;
   onAction?: () => void;
 }> = ({ title, description, actionLabel, onAction }) => (
-  <div className="flex flex-col items-center justify-center text-center py-12 px-6 border border-dashed border-[#CFD8CD] rounded-xl bg-[#FAFBF9]">
-    <h4 className="text-base font-semibold text-[#17231A]">{title}</h4>
-    <p className="text-sm text-[#556659] mt-1 max-w-md">{description}</p>
+  <div className="flex flex-col items-center justify-center text-center py-12 px-6 border border-dashed border-[#DFD8CF] rounded-2xl bg-[#FAF8F5]">
+    <h4 className="text-base font-bold text-[#241F2B]">{title}</h4>
+    <p className="text-sm text-[#766E80] mt-1 max-w-md">{description}</p>
     {actionLabel && onAction && (
       <button
         type="button"
         onClick={onAction}
-        className="mt-4 px-4 py-2 text-sm font-medium rounded-lg bg-[#1B4D32] text-white hover:bg-[#143A24] transition-colors whitespace-nowrap"
+        className="mt-4 px-4 py-2 text-sm font-semibold rounded-xl bg-[#4B4256] text-white hover:bg-[#5B5168] transition-colors whitespace-nowrap"
       >
         {actionLabel}
       </button>
@@ -253,7 +253,7 @@ export const TrendChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
 
   if (data.length === 0) {
     return (
-      <div className="py-12 text-center text-sm text-[#556659]">
+      <div className="py-12 text-center text-sm text-[#766E80]">
         ยังไม่มีข้อมูลสำหรับแสดงกราฟในช่วงเวลานี้
       </div>
     );
@@ -275,23 +275,23 @@ export const TrendChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#445448]">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#493F52]">
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-[#84A98C] inline-block" /> ซื้อสินค้า
+            <span className="w-3 h-3 rounded-sm bg-[#8C7FA0] inline-block" /> ซื้อสินค้า
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-[#1B4D32] inline-block" /> ขาย (ตัดบิล)
+            <span className="w-3 h-3 rounded-sm bg-[#4B4256] inline-block" /> ขาย (ตัดบิล)
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-[#16A34A] inline-block" /> เก็บเงินจริง
+            <span className="w-3 h-3 rounded-sm bg-[#0F766E] inline-block" /> เก็บเงินจริง
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-[#D97706] inline-block" /> ค่าใช้จ่าย
+            <span className="w-3 h-3 rounded-sm bg-[#EF7976] inline-block" /> ค่าใช้จ่าย
           </span>
         </div>
         {hoveredIdx !== null && data[hoveredIdx] && (
-          <div className="text-xs font-medium text-[#17231A] tabular-nums bg-[#EEF3EC] px-3 py-1 rounded-md">
+          <div className="text-xs font-medium text-[#241F2B] tabular-nums bg-[#FAF6F0] border border-[#ECE3D5] px-3 py-1 rounded-lg">
             {data[hoveredIdx].label}: ซื้อ {fmt(data[hoveredIdx].purchases)} · ขาย{' '}
             {fmt(data[hoveredIdx].sales)} · เก็บเงิน {fmt(data[hoveredIdx].collections)} · จ่าย{' '}
             {fmt(data[hoveredIdx].expenses)} บ.
@@ -315,14 +315,14 @@ export const TrendChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
                   y1={y}
                   x2={svgWidth - 16}
                   y2={y}
-                  stroke="#E4EAE2"
+                  stroke="#ECE7E1"
                   strokeDasharray={ratio === 0 ? undefined : '3 3'}
                 />
                 <text
                   x={16}
                   y={y - 3}
                   fontSize="10"
-                  fill="#6B7C6F"
+                  fill="#766E80"
                   className="tabular-nums"
                 >
                   {fmt(maxVal * ratio)}
@@ -335,10 +335,10 @@ export const TrendChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
             const gx = 32 + i * groupWidth;
             const bw = Math.min(11, Math.max(6, Math.floor((groupWidth - 18) / 4)));
             const bars = [
-              { val: pt.purchases, color: '#84A98C' },
-              { val: pt.sales, color: '#1B4D32' },
-              { val: pt.collections, color: '#16A34A' },
-              { val: pt.expenses, color: '#D97706' },
+              { val: pt.purchases, color: '#8C7FA0' },
+              { val: pt.sales, color: '#4B4256' },
+              { val: pt.collections, color: '#0F766E' },
+              { val: pt.expenses, color: '#EF7976' },
             ];
             return (
               <g
@@ -353,7 +353,7 @@ export const TrendChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
                     y={paddingTop}
                     width={bw * 4 + 14}
                     height={usableHeight}
-                    fill="#ECF3EB"
+                    fill="#FAF6F0"
                     rx={4}
                   />
                 )}
@@ -377,7 +377,7 @@ export const TrendChart: React.FC<{ data: ChartPoint[] }> = ({ data }) => {
                   y={height - 10}
                   textAnchor="middle"
                   fontSize="10.5"
-                  fill="#445448"
+                  fill="#493F52"
                 >
                   {pt.label}
                 </text>

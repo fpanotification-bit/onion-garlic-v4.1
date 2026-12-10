@@ -1,4 +1,25 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Archive,
+  BarChart3,
+  CreditCard,
+  Database,
+  Download,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  Package,
+  Receipt,
+  RefreshCw,
+  Settings,
+  ShoppingCart,
+  Sprout,
+  TrendingUp,
+  Truck,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
 import type { Bill, MenuId, ShopData } from './types/shop';
 import {
   api,
@@ -44,23 +65,24 @@ interface MenuItem {
   id: MenuId;
   navLabel: string;
   pageTitle: string;
+  icon: LucideIcon;
 }
 
 const MENU_ITEMS: MenuItem[] = [
-  { id: 'dashboard', navLabel: '▦ ภาพรวม', pageTitle: 'ภาพรวมร้าน' },
-  { id: 'stock', navLabel: '▤ 2. สต็อก', pageTitle: '2. สต็อกคงเหลือ' },
-  { id: 'purchases', navLabel: '＋ บันทึกซื้อ', pageTitle: 'บันทึกซื้อสินค้า' },
-  { id: 'loads', navLabel: '🚚 ขึ้นรถ (ตัดสต็อก)', pageTitle: 'ขึ้นรถ (ตัดสต็อก)' },
-  { id: 'billing', navLabel: '🧾 ตัดบิลกลับ', pageTitle: 'ตัดบิลกลับจากขึ้นรถ' },
-  { id: 'billTx', navLabel: '☰ รายการตัดบิล', pageTitle: 'รายการตัดบิล (แต่ละ transaction)' },
-  { id: 'collections', navLabel: '💰 เก็บเงิน', pageTitle: 'เก็บเงินตามบิล' },
-  { id: 'expenses', navLabel: '💸 ค่าใช้จ่ายอื่นๆ', pageTitle: 'ค่าใช้จ่ายอื่นๆ' },
-  { id: 'claims', navLabel: '♧ เคลมของเสีย', pageTitle: 'เคลมของเสีย' },
-  { id: 'reports', navLabel: '▥ รายงานสต็อก', pageTitle: 'รายงานสต็อกแบบสมุด' },
-  { id: 'sales', navLabel: '฿ รายงานขาย', pageTitle: 'รายงานขาย / กำไร' },
-  { id: 'settings', navLabel: '⚙ ตั้งค่า', pageTitle: 'ตั้งค่าข้อมูล' },
-  { id: 'storage', navLabel: '💾 จัดการข้อมูล', pageTitle: 'จัดการพื้นที่ข้อมูล' },
-  { id: 'backup', navLabel: '⇧ สำรองข้อมูล', pageTitle: 'สำรองและกู้คืนข้อมูล' },
+  { id: 'dashboard', navLabel: 'ภาพรวม', pageTitle: 'ภาพรวมร้าน', icon: LayoutDashboard },
+  { id: 'stock', navLabel: 'สต็อกคงเหลือ', pageTitle: '2. สต็อกคงเหลือ', icon: Package },
+  { id: 'purchases', navLabel: 'บันทึกซื้อ', pageTitle: 'บันทึกซื้อสินค้า', icon: ShoppingCart },
+  { id: 'loads', navLabel: 'ขึ้นรถ (ตัดสต็อก)', pageTitle: 'ขึ้นรถ (ตัดสต็อก)', icon: Truck },
+  { id: 'billing', navLabel: 'ตัดบิลกลับ', pageTitle: 'ตัดบิลกลับจากขึ้นรถ', icon: Receipt },
+  { id: 'billTx', navLabel: 'รายการตัดบิล', pageTitle: 'รายการตัดบิล (แต่ละ transaction)', icon: ListChecks },
+  { id: 'collections', navLabel: 'เก็บเงิน', pageTitle: 'เก็บเงินตามบิล', icon: Wallet },
+  { id: 'expenses', navLabel: 'ค่าใช้จ่ายอื่นๆ', pageTitle: 'ค่าใช้จ่ายอื่นๆ', icon: CreditCard },
+  { id: 'claims', navLabel: 'เคลมของเสีย', pageTitle: 'เคลมของเสีย', icon: AlertCircle },
+  { id: 'reports', navLabel: 'รายงานสต็อก', pageTitle: 'รายงานสต็อกแบบสมุด', icon: BarChart3 },
+  { id: 'sales', navLabel: 'รายงานขาย', pageTitle: 'รายงานขาย / กำไร', icon: TrendingUp },
+  { id: 'settings', navLabel: 'ตั้งค่า', pageTitle: 'ตั้งค่าข้อมูล', icon: Settings },
+  { id: 'storage', navLabel: 'จัดการข้อมูล', pageTitle: 'จัดการพื้นที่ข้อมูล', icon: Database },
+  { id: 'backup', navLabel: 'สำรองข้อมูล', pageTitle: 'สำรองและกู้คืนข้อมูล', icon: Archive },
 ];
 
 export default function App() {
@@ -232,61 +254,79 @@ export default function App() {
   };
 
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          🧄 หอม &amp; กระเทียม
-          <small>
-            ซื้อ → ขึ้นรถ → ตัดบิล → เก็บเงิน · Google Sheets
-            <span className="block mt-1 opacity-80">{authState.email}</span>
-          </small>
-        </div>
-        <nav className="nav">
-          {MENU_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={activeMenu === item.id ? 'active' : ''}
-              onClick={() => selectMenu(item.id)}
-            >
-              {item.navLabel}
+    <div className="app-stage">
+      <div className="shell">
+        <aside className="sidebar">
+          <div className="sidebar-top">
+            <div className="brand">
+              <div className="brand-avatar" aria-hidden="true">
+                <Sprout className="w-7 h-7" />
+              </div>
+              <div>
+                <div className="brand-title">หอม &amp; กระเทียม</div>
+                <small>{authState.email}</small>
+              </div>
+            </div>
+            <nav className="nav" aria-label="เมนูหลักร้านค้า">
+              {MENU_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={activeMenu === item.id ? 'active' : ''}
+                    onClick={() => selectMenu(item.id)}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.navLabel}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+          <div className="sidebar-logout">
+            <button type="button" onClick={() => handleLogout(false)}>
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>ออกจากระบบ</span>
             </button>
-          ))}
-        </nav>
-      </aside>
+          </div>
+        </aside>
 
-      <main className="main">
-        <div className="top">
-          <div>
-            <h1>{currentMenuObj.pageTitle}</h1>
-            <div className="muted">วันที่ {niceDate(getTodayISO())}</div>
+        <main className="main">
+          <div className="top">
+            <div>
+              <h1>{currentMenuObj.pageTitle}</h1>
+              <div className="muted">วันที่ {niceDate(getTodayISO())} · Google Sheets ออนไลน์</div>
+            </div>
+            <div className="quick-actions no-print">
+              <button
+                type="button"
+                className="v4-btn secondary"
+                onClick={handleExportLoadsCsv}
+                disabled={!shopData}
+              >
+                <Download className="w-4 h-4" />
+                <span>ส่งออกขึ้นรถ CSV</span>
+              </button>
+              <button
+                type="button"
+                className="v4-btn"
+                onClick={fetchShopData}
+                disabled={loadingData}
+              >
+                <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+                <span>{loadingData ? 'กำลังซิงก์...' : 'ซิงก์ Google Sheets'}</span>
+              </button>
+              <button
+                type="button"
+                className="v4-btn secondary min-[1001px]:hidden"
+                onClick={() => handleLogout(false)}
+              >
+                <LogOut className="w-4 h-4" />
+                <span>ออกจากระบบ</span>
+              </button>
+            </div>
           </div>
-          <div className="quick-actions no-print">
-            <button
-              type="button"
-              className="v4-btn secondary"
-              onClick={handleExportLoadsCsv}
-              disabled={!shopData}
-            >
-              ส่งออกขึ้นรถ CSV
-            </button>
-            <button
-              type="button"
-              className="v4-btn secondary"
-              onClick={fetchShopData}
-              disabled={loadingData}
-            >
-              {loadingData ? 'กำลังซิงก์...' : 'ซิงก์ Google Sheets'}
-            </button>
-            <button
-              type="button"
-              className="v4-btn secondary"
-              onClick={() => handleLogout(false)}
-            >
-              ออกจากระบบ
-            </button>
-          </div>
-        </div>
 
         {loadingData && !shopData ? (
           <div className="panel">
@@ -457,6 +497,7 @@ export default function App() {
         toasts={toasts}
         onDismiss={(id) => setToasts((p) => p.filter((t) => t.id !== id))}
       />
+      </div>
     </div>
   );
 }

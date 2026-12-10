@@ -56,16 +56,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F7F2] flex flex-col justify-center items-center p-4 sm:p-6">
-      <div className="w-full max-w-md bg-white border border-[#DCE3DA] rounded-2xl shadow-sm overflow-hidden">
-        <div className="bg-[#143A24] text-white px-7 py-6">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <Sprout className="w-6 h-6 text-[#D8F3DC]" />
+    <div className="min-h-screen bg-[#F3EFEA] flex flex-col justify-center items-center p-4 sm:p-6">
+      <div className="w-full max-w-md bg-white border border-[#ECE7E1] rounded-[26px] shadow-[0_24px_60px_rgba(59,48,72,0.11)] overflow-hidden">
+        <div className="bg-[#4B4256] text-white px-7 py-6">
+          <div className="flex items-center gap-3.5">
+            <div
+              className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 text-[#241F2B] border-2 border-white/25 shadow-md"
+              style={{ background: 'linear-gradient(135deg, #FBC756 0%, #EF7976 100%)' }}
+            >
+              <Sprout className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">หอม &amp; กระเทียม</h1>
-              <p className="text-xs text-[#CFE5D4] mt-0.5">
+              <h1 className="text-xl font-extrabold tracking-tight text-white">หอม &amp; กระเทียม</h1>
+              <p className="text-xs text-[#DFD8E6] mt-0.5">
                 ระบบจัดการร้านค้า · เชื่อมต่อ Google Sheets
               </p>
             </div>
@@ -74,26 +77,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
         <div className="p-7 space-y-5">
           {error && (
-            <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm">
+            <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#FDECEB] border border-[#F5C9C6] text-[#C0392B] text-sm">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           <div className="space-y-5">
-            <div className="space-y-2">
-              <h2 className="text-base font-semibold text-[#17231A]">
+            <div className="space-y-2.5">
+              <h2 className="text-base font-bold text-[#241F2B]">
                 เข้าสู่ระบบด้วยอีเมล Google
               </h2>
-              <p className="text-sm text-[#556659] leading-relaxed">
+              <p className="text-sm text-[#766E80] leading-relaxed">
                 เข้าสู่ระบบด้วยบัญชี Email Google ของเจ้าของร้านเพื่อดึงข้อมูลและบันทึกลงใน
                 Google Sheets ของร้านโดยตรง (ไม่ต้องใช้รหัสผ่านร้าน)
               </p>
-              <div className="p-3 rounded-xl bg-[#F4F7F2] border border-[#DCE3DA] text-xs text-[#2D3B30] space-y-1">
-                <div className="font-medium text-[#143A24]">ฐานข้อมูล Google Sheets ที่เชื่อมต่อ:</div>
-                <div className="font-mono break-all text-[11px] text-[#1B4D32]">{activeTargetId}</div>
+              <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#ECE7E1] text-xs text-[#493F52] space-y-1">
+                <div className="font-semibold text-[#4B4256]">ฐานข้อมูล Google Sheets ที่เชื่อมต่อ:</div>
+                <div className="font-mono break-all text-[11px] text-[#766E80]">{activeTargetId}</div>
               </div>
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+              <div className="p-3.5 rounded-xl bg-[#FFF6DF] border border-[#F5DC93] text-xs text-[#593F10] leading-relaxed">
                 <strong>สำคัญ:</strong> เมื่อหน้าต่าง Google แสดงรายการขอสิทธิ์ กรุณา{' '}
                 <strong>ติ๊กถูก (✓) อนุญาตทั้ง Google Sheets และ Google Drive</strong>{' '}
                 ให้ครบทุกช่องก่อนกด &quot;ดำเนินการต่อ&quot;
@@ -144,7 +147,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
               <button
                 type="button"
                 onClick={() => setCustomSheetOpen((v) => !v)}
-                className="text-xs font-medium text-[#1B4D32] hover:underline"
+                className="text-xs font-semibold text-[#4B4256] hover:text-[#EF7976] transition-colors"
               >
                 {customSheetOpen
                   ? 'ซ่อนช่องเปลี่ยน Spreadsheet ID'
@@ -152,8 +155,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
               </button>
 
               {customSheetOpen && (
-                <div className="p-3.5 rounded-xl bg-[#FAFBF9] border border-[#DCE3DA] space-y-2.5">
-                  <label className="block text-xs font-medium text-[#2D3B30]">
+                <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#ECE7E1] space-y-2.5">
+                  <label className="block text-xs font-medium text-[#493F52]">
                     Spreadsheet ID หรือ URL ของ Google Sheets
                   </label>
                   <input
@@ -164,15 +167,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                       setConfirmCustomSheet(true);
                     }}
                     placeholder={DEFAULT_SPREADSHEET_ID}
-                    className="w-full px-3 py-2 text-xs font-mono border border-[#CFD8CD] rounded-lg bg-white"
+                    className="w-full px-3 py-2 text-xs font-mono border border-[#DFD8CF] rounded-lg bg-white text-[#241F2B] focus:outline-none focus:border-[#4B4256]"
                   />
                   {customSpreadsheetId.trim() && (
-                    <label className="flex items-start gap-2 text-xs text-[#2D3B30] cursor-pointer">
+                    <label className="flex items-start gap-2 text-xs text-[#493F52] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={confirmCustomSheet}
                         onChange={(e) => setConfirmCustomSheet(e.target.checked)}
-                        className="mt-0.5 accent-[#1B4D32]"
+                        className="mt-0.5 accent-[#4B4256]"
                       />
                       <span>
                         ยืนยันให้ระบบเชื่อมต่อสเปรดชีตนี้ และเพิ่มแท็บข้อมูลที่ยังไม่มี
@@ -184,8 +187,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
               )}
             </div>
 
-            <div className="pt-3 border-t border-[#E8EDE6] flex items-center gap-2 text-xs text-[#556659]">
-              <ShieldCheck className="w-4 h-4 text-[#1B4D32] shrink-0" />
+            <div className="pt-3 border-t border-[#ECE7E1] flex items-center gap-2 text-xs text-[#766E80]">
+              <ShieldCheck className="w-4 h-4 text-[#4B4256] shrink-0" />
               <span>ยืนยันสิทธิ์ด้วยอีเมล Google ของเจ้าของกิจการเท่านั้น</span>
             </div>
           </div>
