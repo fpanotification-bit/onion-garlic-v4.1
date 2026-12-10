@@ -474,6 +474,7 @@ export default function App() {
               <SettingsView
                 data={shopData}
                 currentEmail={authState.email}
+                onSwitchGmail={() => handleLogout(false)}
                 onRefresh={fetchShopData}
                 notify={notify}
               />

@@ -7,6 +7,7 @@ import {
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { DEFAULT_CONNECT_EMAIL } from '../config/spreadsheetConfig';
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -78,13 +79,24 @@ export const initGoogleAuth = (
   });
 };
 
-export const googleSignIn = async (): Promise<{
+export const googleSignIn = async (
+  loginHint: string = DEFAULT_CONNECT_EMAIL
+): Promise<{
   user: User;
   accessToken: string;
   idToken: string;
 }> => {
   try {
     isSigningIn = true;
+    const customParams: Record<string, string> = {
+      prompt: 'consent select_account',
+      include_granted_scopes: 'true',
+    };
+    const trimmedHint = loginHint.trim();
+    if (trimmedHint) {
+      customParams.login_hint = trimmedHint;
+    }
+    provider.setCustomParameters(customParams);
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {

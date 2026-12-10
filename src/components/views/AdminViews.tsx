@@ -26,6 +26,7 @@ import { ConfirmModal, type ToastMessage } from '../ui/CommonUI';
 interface SettingsViewProps {
   data: ShopData;
   currentEmail?: string;
+  onSwitchGmail?: () => void;
   onRefresh: () => Promise<void>;
   notify: (type: ToastMessage['type'], text: string) => void;
 }
@@ -33,6 +34,7 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   data,
   currentEmail,
+  onSwitchGmail,
   onRefresh,
   notify,
 }) => {
@@ -408,6 +410,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <p className="muted" style={{ margin: 0 }}>
               บัญชี Gmail ใดก็ได้ที่ได้รับสิทธิ์เข้าถึงไฟล์ Google Sheets นี้สามารถเข้าสู่ระบบและใช้งานได้ทันที
             </p>
+            {onSwitchGmail && (
+              <div className="form-actions">
+                <button type="button" className="v4-btn secondary" onClick={onSwitchGmail}>
+                  เปลี่ยนบัญชี Gmail ที่เชื่อมต่อ
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
