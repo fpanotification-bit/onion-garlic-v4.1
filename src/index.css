@@ -99,20 +99,22 @@
 /* ===== Studio Plum + Coral + Honey Amber UI System ===== */
 .app-stage {
   min-height: 100vh;
-  padding: 18px;
-  background: var(--bg);
+  width: 100%;
+  padding: 0;
+  background: var(--shell-plum);
 }
 
 .shell {
   display: grid;
   grid-template-columns: 244px 1fr;
-  min-height: calc(100vh - 36px);
-  max-width: 1620px;
-  margin: 0 auto;
+  min-height: 100vh;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   background: var(--shell-plum);
-  border-radius: 28px;
-  box-shadow: var(--shell-shadow);
-  overflow: hidden;
+  border-radius: 0;
+  box-shadow: none;
+  overflow-x: hidden;
 }
 
 .sidebar {

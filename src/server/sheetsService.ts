@@ -208,7 +208,7 @@ export async function ensureSpreadsheetInitialized(
   preferredSpreadsheetId?: string
 ): Promise<{ spreadsheetId: string; spreadsheetUrl: string; createdNew: boolean }> {
   const explicitId = parseSpreadsheetId(
-    preferredSpreadsheetId || process.env.SPREADSHEET_ID || DEFAULT_SPREADSHEET_ID
+    preferredSpreadsheetId || DEFAULT_SPREADSHEET_ID
   );
   if (explicitId) {
     const meta = await googleFetch<{

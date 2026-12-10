@@ -89,6 +89,7 @@ async function apiFetch<T>(
       method,
       headers,
       body,
+      credentials: 'include',
       cache: 'no-store',
     });
   } catch {
@@ -129,7 +130,6 @@ async function apiFetch<T>(
         (res.status === 403 || res.status === 404 || res.status >= 500));
 
     if (res.status === 401 && requireAuth && !proxyBlocked) {
-      cachedSessionToken = null;
       onSessionExpiredCallback?.();
     }
     throw new ApiError(
@@ -326,8 +326,13 @@ export const api = {
           role?: ShopUserRole;
           authMethod?: 'google' | 'password';
           expiresAt: number;
+          spreadsheetId?: string;
         }>('/api/auth/verify', { method: 'POST' }, true);
-        directSheetsApi.syncDirectAuthContext({ email: res.email, expiresAt: res.expiresAt });
+        directSheetsApi.syncDirectAuthContext({
+          email: res.email,
+          expiresAt: res.expiresAt,
+          spreadsheetId: res.spreadsheetId,
+        });
         return res;
       },
       () => directSheetsApi.verifySession()

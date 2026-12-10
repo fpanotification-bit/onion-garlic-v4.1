@@ -36,9 +36,74 @@ function loadOrCreateSessionSecret(): string {
 }
 
 const SESSION_SECRET = loadOrCreateSessionSecret();
+const PERSISTENT_SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+const SESSIONS_ENC_FILE = path.join(os.tmpdir(), '.onion_shop_sessions.enc');
 
 const activeSessions = new Map<string, ActiveSession>();
 const revokedSessionIds = new Set<string>();
+
+function getSessionStoreKey(): Buffer {
+  return crypto.createHash('sha256').update(`store:${SESSION_SECRET}`).digest();
+}
+
+function saveEncryptedSessionStore(): void {
+  try {
+    const payload = JSON.stringify({
+      sessions: Array.from(activeSessions.values()),
+      revoked: Array.from(revokedSessionIds).slice(-500),
+    });
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', getSessionStoreKey(), iv);
+    const encrypted = Buffer.concat([cipher.update(payload, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    const record = JSON.stringify({
+      iv: iv.toString('base64'),
+      tag: tag.toString('base64'),
+      data: encrypted.toString('base64'),
+    });
+    fs.writeFileSync(SESSIONS_ENC_FILE, record, { mode: 0o600 });
+  } catch {
+    // ignore transient filesystem errors
+  }
+}
+
+function loadEncryptedSessionStore(): void {
+  try {
+    if (!fs.existsSync(SESSIONS_ENC_FILE)) return;
+    const raw = fs.readFileSync(SESSIONS_ENC_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as { iv?: string; tag?: string; data?: string };
+    if (!parsed.iv || !parsed.tag || !parsed.data) return;
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getSessionStoreKey(),
+      Buffer.from(parsed.iv, 'base64')
+    );
+    decipher.setAuthTag(Buffer.from(parsed.tag, 'base64'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(parsed.data, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+    const store = JSON.parse(decrypted) as {
+      sessions?: ActiveSession[];
+      revoked?: string[];
+    };
+    if (Array.isArray(store.revoked)) {
+      for (const id of store.revoked) revokedSessionIds.add(id);
+    }
+    if (Array.isArray(store.sessions)) {
+      const now = Date.now();
+      for (const s of store.sessions) {
+        if (s?.sessionId && !revokedSessionIds.has(s.sessionId) && s.expiresAt > now) {
+          activeSessions.set(s.sessionId, s);
+        }
+      }
+    }
+  } catch {
+    // ignore corrupt/stale session store
+  }
+}
+
+loadEncryptedSessionStore();
 
 // In-memory bridge token updated when owner authenticates via Google on this server instance
 let serverBridgeGoogleToken: { token: string; expiresAt: number; email: string } | null = null;
@@ -327,7 +392,7 @@ export async function verifyGoogleIdentity(
 
 export function createSessionToken(
   email: string,
-  timeoutMinutes = 480,
+  _timeoutMinutes = 480,
   googleAccessToken?: string,
   options?: {
     username?: string;
@@ -341,8 +406,7 @@ export function createSessionToken(
 } {
   const sessionId = crypto.randomUUID();
   const issuedAt = Date.now();
-  const clampedMinutes = Math.max(15, Math.min(1440, Number(timeoutMinutes) || 480));
-  const expiresAt = issuedAt + clampedMinutes * 60 * 1000;
+  const expiresAt = issuedAt + PERSISTENT_SESSION_TTL_MS;
 
   activeSessions.set(sessionId, {
     sessionId,
@@ -355,6 +419,7 @@ export function createSessionToken(
     expiresAt,
     googleAccessToken,
   });
+  saveEncryptedSessionStore();
 
   const payload = Buffer.from(
     JSON.stringify({
@@ -379,6 +444,8 @@ export function updateSessionGoogleToken(sessionId: string, googleAccessToken: s
   const session = activeSessions.get(sessionId);
   if (session && googleAccessToken) {
     session.googleAccessToken = googleAccessToken;
+    session.expiresAt = Date.now() + PERSISTENT_SESSION_TTL_MS;
+    saveEncryptedSessionStore();
   }
 }
 
@@ -411,21 +478,14 @@ export function verifySessionToken(token: string | undefined): ActiveSession | n
     };
     if (!parsed.sid || !parsed.email || !parsed.exp) return null;
     if (revokedSessionIds.has(parsed.sid)) return null;
-    if (Date.now() > parsed.exp) {
-      activeSessions.delete(parsed.sid);
-      return null;
-    }
 
     const session = activeSessions.get(parsed.sid);
     if (session) {
-      if (Date.now() > session.expiresAt) {
-        activeSessions.delete(parsed.sid);
-        return null;
-      }
+      session.expiresAt = Date.now() + PERSISTENT_SESSION_TTL_MS;
       return session;
     }
 
-    // Reconstruct verified session after server restart while still within valid expiry
+    // Reconstruct verified unrevoked session after server restart
     const restored: ActiveSession = {
       sessionId: parsed.sid,
       email: parsed.email.toLowerCase().trim(),
@@ -434,9 +494,10 @@ export function verifySessionToken(token: string | undefined): ActiveSession | n
       role: parsed.role === 'staff' ? 'staff' : 'owner',
       authMethod: parsed.auth === 'password' ? 'password' : 'google',
       issuedAt: Number(parsed.iat || Date.now()),
-      expiresAt: parsed.exp,
+      expiresAt: Date.now() + PERSISTENT_SESSION_TTL_MS,
     };
     activeSessions.set(parsed.sid, restored);
+    saveEncryptedSessionStore();
     return restored;
   } catch {
     return null;
@@ -454,6 +515,7 @@ export function revokeSessionToken(token: string | undefined): void {
     if (parsed.sid) {
       revokedSessionIds.add(parsed.sid);
       activeSessions.delete(parsed.sid);
+      saveEncryptedSessionStore();
     }
   } catch {
     // ignore
@@ -462,9 +524,5 @@ export function revokeSessionToken(token: string | undefined): void {
 
 export function isOwnerEmailAllowed(email: string, _sheetOwnerEmail?: string): boolean {
   const normalized = email.toLowerCase().trim();
-  const envOwner = process.env.OWNER_EMAIL?.trim().toLowerCase();
-  if (envOwner) {
-    return normalized === envOwner;
-  }
   return Boolean(normalized);
 }

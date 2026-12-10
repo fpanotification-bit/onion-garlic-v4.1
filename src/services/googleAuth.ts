@@ -60,20 +60,12 @@ let cachedFirebaseUser: User | null = null;
 
 export const initGoogleAuth = (
   onAuthSuccess?: (user: User, accessToken: string) => void,
-  onAuthMissing?: () => void
+  _onAuthMissing?: () => void
 ) => {
   return onAuthStateChanged(auth, async (user: User | null) => {
     cachedFirebaseUser = user;
-    if (user) {
-      if (cachedGoogleAccessToken) {
-        onAuthSuccess?.(user, cachedGoogleAccessToken);
-      } else if (!isSigningIn) {
-        cachedGoogleAccessToken = null;
-        onAuthMissing?.();
-      }
-    } else {
-      cachedGoogleAccessToken = null;
-      onAuthMissing?.();
+    if (user && cachedGoogleAccessToken) {
+      onAuthSuccess?.(user, cachedGoogleAccessToken);
     }
   });
 };
@@ -120,6 +112,10 @@ export const googleSignIn = async (
 };
 
 export const getGoogleAccessToken = (): string | null => cachedGoogleAccessToken;
+
+export const setGoogleAccessToken = (token: string | null): void => {
+  cachedGoogleAccessToken = token || null;
+};
 
 export const getCachedGoogleUser = (): {
   email: string;

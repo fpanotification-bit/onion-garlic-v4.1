@@ -123,11 +123,8 @@ async function googleFetch<T>(
       // ignore
     }
     if (res.status === 401) {
-      msg = 'สิทธิ์เชื่อมต่อ Google Sheets หมดอายุ กรุณาเข้าสู่ระบบด้วย Google ใหม่อีกครั้ง';
-      if (directSession) {
-        directSession = null;
-        onDirectSessionExpired?.();
-      }
+      msg = 'สิทธิ์เชื่อมต่อ Google Sheets หมดอายุชั่วคราว กรุณากดต่ออายุสิทธิ์ Google Sheets';
+      onDirectSessionExpired?.();
     } else if (res.status === 403) {
       if (
         msg.toLowerCase().includes('insufficient') ||
@@ -863,14 +860,12 @@ function requireActiveDirectContext(): {
 } {
   const token = getGoogleAccessToken();
   if (!token) {
-    directSession = null;
     onDirectSessionExpired?.();
-    throw new ApiError('ไม่พบสิทธิ์เชื่อมต่อ Google Sheets กรุณาเข้าสู่ระบบด้วย Google ใหม่', 401);
+    throw new ApiError('สิทธิ์เชื่อมต่อ Google Sheets หมดอายุชั่วคราว กรุณากดต่ออายุสิทธิ์ Google Sheets', 401);
   }
-  if (!directSession || Date.now() > directSession.expiresAt) {
-    directSession = null;
+  if (!directSession) {
     onDirectSessionExpired?.();
-    throw new ApiError('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง', 401);
+    throw new ApiError('กรุณาเข้าสู่ระบบด้วย Google ก่อนใช้งาน', 401);
   }
   if (!activeSheet) {
     throw new ApiError('ยังไม่พบ Google Spreadsheet ที่เชื่อมต่อ', 400);
@@ -927,11 +922,7 @@ export const directSheetsApi = {
       spreadsheetUrl: sheetInit.spreadsheetUrl,
     };
 
-    const clampedMinutes = Math.max(
-      15,
-      Math.min(1440, Number(data.settings.sessionTimeoutMinutes) || 480)
-    );
-    const expiresAt = Date.now() + clampedMinutes * 60 * 1000;
+    const expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000;
     directSession = { email: identity.email, expiresAt };
 
     await appendAuditLog(token, sheetInit.spreadsheetId, {
@@ -961,11 +952,16 @@ export const directSheetsApi = {
   },
 
   async verifySession() {
-    if (!directSession || Date.now() > directSession.expiresAt) {
-      directSession = null;
-      throw new ApiError('เซสชันหมดอายุ', 401);
+    if (!directSession) {
+      throw new ApiError('ยังไม่ได้เข้าสู่ระบบ', 401);
     }
-    return { valid: true, email: directSession.email, expiresAt: directSession.expiresAt };
+    directSession.expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000;
+    return {
+      valid: true,
+      email: directSession.email,
+      expiresAt: directSession.expiresAt,
+      spreadsheetId: activeSheet?.spreadsheetId,
+    };
   },
 
   async connectSpreadsheet(spreadsheetId: string) {

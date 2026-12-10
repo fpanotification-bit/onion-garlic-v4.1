@@ -12,6 +12,7 @@ interface LoginScreenProps {
     username?: string;
     role?: ShopUserRole;
     authMethod?: 'google' | 'password';
+    spreadsheetId?: string;
     expiresAt: number;
     createdNewSpreadsheet: boolean;
   }) => void;
@@ -48,6 +49,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
         username: res.username,
         role: res.role || 'owner',
         authMethod: 'google',
+        spreadsheetId: res.spreadsheetId,
         expiresAt: res.expiresAt,
         createdNewSpreadsheet: Boolean(res.createdNewSpreadsheet),
       });

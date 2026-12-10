@@ -94,6 +94,57 @@ function getBearerToken(req: Request): string | undefined {
   return undefined;
 }
 
+function extractCookieValue(req: Request, name: string): string | undefined {
+  const raw = req.headers.cookie;
+  if (!raw) return undefined;
+  const pairs = raw.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx < 0) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(pair.slice(idx + 1).trim());
+      } catch {
+        return pair.slice(idx + 1).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps =
+    req.secure ||
+    String(req.headers['x-forwarded-proto'] || '')
+      .toLowerCase()
+      .includes('https');
+  const attrs = [
+    `shop_session=${encodeURIComponent(token)}`,
+    'Path=/',
+    'Max-Age=31536000',
+    'HttpOnly',
+    isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax',
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps =
+    req.secure ||
+    String(req.headers['x-forwarded-proto'] || '')
+      .toLowerCase()
+      .includes('https');
+  const attrs = [
+    'shop_session=',
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax',
+  ];
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
 function extractSessionToken(req: Request): string | undefined {
   const headerToken = req.headers['x-session-token'];
   if (typeof headerToken === 'string' && headerToken.trim()) {
@@ -103,7 +154,13 @@ function extractSessionToken(req: Request): string | undefined {
   if (typeof bodyToken === 'string' && bodyToken.trim()) {
     return bodyToken.trim();
   }
-  return getBearerToken(req);
+  const bearer = getBearerToken(req);
+  if (bearer) return bearer;
+  const cookieToken = extractCookieValue(req, 'shop_session');
+  if (cookieToken && cookieToken.trim()) {
+    return cookieToken.trim();
+  }
+  return undefined;
 }
 
 function extractGoogleToken(req: Request, allowBearer = false): string {
@@ -135,7 +192,7 @@ async function resolveOwnerSpreadsheet(
   email: string,
   googleAccessToken: string
 ): Promise<{ spreadsheetId: string; spreadsheetUrl: string }> {
-  const configuredId = parseSpreadsheetId(process.env.SPREADSHEET_ID || DEFAULT_SPREADSHEET_ID);
+  const configuredId = parseSpreadsheetId(DEFAULT_SPREADSHEET_ID);
   const cached = ownerSpreadsheets.get(email);
   if (cached && (cached.customSelected || !configuredId || cached.spreadsheetId === configuredId)) {
     return cached;
@@ -226,6 +283,7 @@ function makeId(prefix: string): string {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '12mb' }));
 
   app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
@@ -317,6 +375,7 @@ async function startServer() {
         detailsJson: '{}',
       });
 
+      setSessionCookie(req, res, session.token);
       res.json({
         sessionToken: session.token,
         expiresAt: session.expiresAt,
@@ -367,7 +426,7 @@ async function startServer() {
       if (activeToken) {
         try {
           const targetId = parseSpreadsheetId(
-            requestedSheetId || process.env.SPREADSHEET_ID || DEFAULT_SPREADSHEET_ID
+            requestedSheetId || DEFAULT_SPREADSHEET_ID
           );
           if (targetId) {
             const { shopUsers } = await readAllSheetDataRaw(activeToken, targetId);
@@ -726,6 +785,7 @@ async function startServer() {
       clearServerGoogleBridgeToken();
     }
     revokeSessionToken(token);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -743,6 +803,9 @@ async function startServer() {
       role: session.role,
       authMethod: session.authMethod,
       expiresAt: session.expiresAt,
+      spreadsheetId:
+        ownerSpreadsheets.get(session.email)?.spreadsheetId ||
+        parseSpreadsheetId(DEFAULT_SPREADSHEET_ID),
     });
   };
   app.get('/api/auth/verify', handleVerifySession);

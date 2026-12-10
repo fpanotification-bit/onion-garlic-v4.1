@@ -24,10 +24,25 @@ import type { Bill, MenuId, ShopData, ShopUserRole } from './types/shop';
 import {
   ApiError,
   api,
+  getSessionToken,
   setOnSessionExpired,
   setSessionToken,
 } from './services/apiClient';
-import { initGoogleAuth, signOutGoogle } from './services/googleAuth';
+import {
+  clearAuthSession,
+  loadAuthSession,
+  saveAuthSession,
+  updateSavedAuthSession,
+} from './services/authPersistence';
+import { directSheetsApi } from './services/directSheetsClient';
+import {
+  getGoogleAccessToken,
+  googleSignIn,
+  initGoogleAuth,
+  setGoogleAccessToken,
+  signOutGoogle,
+} from './services/googleAuth';
+import { DEFAULT_SPREADSHEET_ID } from './config/spreadsheetConfig';
 import { LoginScreen } from './components/LoginScreen';
 import { ToastContainer, type ToastMessage } from './components/ui/CommonUI';
 import {
@@ -94,8 +109,12 @@ export default function App() {
     username?: string;
     role?: ShopUserRole;
     authMethod?: 'google' | 'password';
+    spreadsheetId?: string;
     expiresAt: number;
   }>({ authenticated: false, email: '', expiresAt: 0 });
+  const [restoringAuth, setRestoringAuth] = useState(true);
+  const [needsGoogleReauth, setNeedsGoogleReauth] = useState(false);
+  const [reauthing, setReauthing] = useState(false);
 
   const [activeMenu, setActiveMenu] = useState<MenuId>('dashboard');
   const [shopData, setShopData] = useState<ShopData | null>(null);
@@ -126,72 +145,22 @@ export default function App() {
     []
   );
 
-  const handleLogout = useCallback(
-    async (expired = false) => {
-      try {
-        await api.logout();
-      } catch {
-        // ignore
-      }
-      setSessionToken(null);
-      try {
-        await signOutGoogle();
-      } catch {
-        // ignore
-      }
-      setAuthState({ authenticated: false, email: '', expiresAt: 0 });
-      setShopData(null);
-      if (expired) {
-        notify('warning', 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
-      } else {
-        notify('info', 'ออกจากระบบเรียบร้อยแล้ว');
-      }
-    },
-    [notify]
-  );
-
-  useEffect(() => {
-    setOnSessionExpired(() => {
-      handleLogout(true);
-    });
-    const unsubscribe = initGoogleAuth(
-      undefined,
-      () => {
-        setAuthState((prev) => {
-          if (prev.authenticated && prev.authMethod === 'google') {
-            setSessionToken(null);
-            return { authenticated: false, email: '', expiresAt: 0 };
-          }
-          return prev;
-        });
-      }
-    );
-    return () => {
-      setOnSessionExpired(null);
-      unsubscribe();
-    };
-  }, [handleLogout]);
-
-  useEffect(() => {
-    if (!authState.authenticated || !authState.expiresAt) return;
-    const timer = setInterval(() => {
-      if (Date.now() >= authState.expiresAt) {
-        handleLogout(true);
-      }
-    }, 15000);
-    return () => clearInterval(timer);
-  }, [authState.authenticated, authState.expiresAt, handleLogout]);
-
   const fetchShopData = useCallback(async () => {
     setLoadingData(true);
     setLoadError(null);
     try {
       const data = await api.getShopData();
       setShopData(data);
+      setNeedsGoogleReauth(false);
+      if (data.spreadsheetId) {
+        updateSavedAuthSession({ spreadsheetId: data.spreadsheetId });
+      }
     } catch (err: unknown) {
       const msg = (err as Error).message || 'โหลดข้อมูลจาก Google Sheets ไม่สำเร็จ';
       setLoadError(msg);
-      if (!(err instanceof ApiError && err.status === 401)) {
+      if (err instanceof ApiError && err.status === 401) {
+        setNeedsGoogleReauth(true);
+      } else {
         notify('error', msg);
       }
     } finally {
@@ -199,15 +168,157 @@ export default function App() {
     }
   }, [notify]);
 
+  const handleLogout = useCallback(async () => {
+    clearAuthSession();
+    try {
+      await api.logout();
+    } catch {
+      // ignore
+    }
+    setSessionToken(null);
+    setGoogleAccessToken(null);
+    try {
+      await signOutGoogle();
+    } catch {
+      // ignore
+    }
+    setNeedsGoogleReauth(false);
+    setAuthState({ authenticated: false, email: '', expiresAt: 0 });
+    setShopData(null);
+    notify('info', 'ออกจากระบบเรียบร้อยแล้ว');
+  }, [notify]);
+
+  const handleRenewGoogleAuth = useCallback(async () => {
+    setReauthing(true);
+    try {
+      const { idToken, accessToken } = await googleSignIn(authState.email || '');
+      const targetSheetId =
+        shopData?.spreadsheetId || authState.spreadsheetId || DEFAULT_SPREADSHEET_ID;
+      const res = await api.loginWithGoogle(idToken, targetSheetId, accessToken);
+      setSessionToken(res.sessionToken);
+      setGoogleAccessToken(accessToken);
+      saveAuthSession({
+        sessionToken: res.sessionToken,
+        email: res.email,
+        name: res.name,
+        username: res.username,
+        role: res.role || 'owner',
+        authMethod: 'google',
+        spreadsheetId: res.spreadsheetId,
+        googleAccessToken: accessToken,
+        expiresAt: res.expiresAt,
+      });
+      setAuthState({
+        authenticated: true,
+        email: res.email,
+        name: res.name,
+        username: res.username,
+        role: res.role || 'owner',
+        authMethod: 'google',
+        spreadsheetId: res.spreadsheetId,
+        expiresAt: res.expiresAt,
+      });
+      setNeedsGoogleReauth(false);
+      notify('success', 'ต่ออายุสิทธิ์เชื่อมต่อ Google Sheets สำเร็จ');
+      await fetchShopData();
+    } catch (err: unknown) {
+      notify('error', (err as Error).message || 'ต่ออายุสิทธิ์ Google Sheets ไม่สำเร็จ');
+    } finally {
+      setReauthing(false);
+    }
+  }, [authState.email, authState.spreadsheetId, shopData?.spreadsheetId, notify, fetchShopData]);
+
+  useEffect(() => {
+    setOnSessionExpired(() => {
+      // Never auto-logout; prompt user to refresh Google OAuth token if expired
+      setNeedsGoogleReauth(true);
+    });
+    const unsubscribe = initGoogleAuth();
+    return () => {
+      setOnSessionExpired(null);
+      unsubscribe();
+    };
+  }, []);
+
+  // Restore saved login session on page load/refresh and never auto-logout
+  useEffect(() => {
+    let cancelled = false;
+    const restoreSession = async () => {
+      const saved = loadAuthSession();
+      if (saved) {
+        setSessionToken(saved.sessionToken);
+        if (saved.googleAccessToken) {
+          setGoogleAccessToken(saved.googleAccessToken);
+        }
+        directSheetsApi.syncDirectAuthContext({
+          email: saved.email,
+          expiresAt: saved.expiresAt,
+          spreadsheetId: saved.spreadsheetId || DEFAULT_SPREADSHEET_ID,
+        });
+        if (!cancelled) {
+          setAuthState({
+            authenticated: true,
+            email: saved.email,
+            name: saved.name,
+            username: saved.username,
+            role: saved.role || 'owner',
+            authMethod: saved.authMethod || 'google',
+            spreadsheetId: saved.spreadsheetId || DEFAULT_SPREADSHEET_ID,
+            expiresAt: saved.expiresAt,
+          });
+          setRestoringAuth(false);
+        }
+        await fetchShopData();
+        return;
+      }
+
+      // Also check server-side HttpOnly session cookie if client storage had no record
+      try {
+        const res = await api.verifySession();
+        if (!cancelled && res.valid && res.email) {
+          const sheetId = res.spreadsheetId || DEFAULT_SPREADSHEET_ID;
+          setAuthState({
+            authenticated: true,
+            email: res.email,
+            name: res.name,
+            username: res.username,
+            role: res.role || 'owner',
+            authMethod: res.authMethod || 'google',
+            spreadsheetId: sheetId,
+            expiresAt: res.expiresAt,
+          });
+          setRestoringAuth(false);
+          await fetchShopData();
+          return;
+        }
+      } catch {
+        // Not signed in yet
+      }
+
+      if (!cancelled) {
+        setRestoringAuth(false);
+      }
+    };
+
+    restoreSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchShopData]);
+
   const handleAuthenticated = async (info: {
     email: string;
     name?: string;
     username?: string;
     role?: ShopUserRole;
     authMethod?: 'google' | 'password';
+    spreadsheetId?: string;
     expiresAt: number;
     createdNewSpreadsheet: boolean;
   }) => {
+    const token = getSessionToken();
+    const gToken = getGoogleAccessToken() || undefined;
+    const sheetId = info.spreadsheetId || DEFAULT_SPREADSHEET_ID;
     setAuthState({
       authenticated: true,
       email: info.email,
@@ -215,8 +326,21 @@ export default function App() {
       username: info.username,
       role: info.role || 'owner',
       authMethod: info.authMethod || 'google',
+      spreadsheetId: sheetId,
       expiresAt: info.expiresAt,
     });
+    saveAuthSession({
+      sessionToken: token || `sess_${Date.now()}`,
+      email: info.email,
+      name: info.name,
+      username: info.username,
+      role: info.role || 'owner',
+      authMethod: info.authMethod || 'google',
+      spreadsheetId: sheetId,
+      googleAccessToken: gToken,
+      expiresAt: info.expiresAt,
+    });
+    setNeedsGoogleReauth(false);
     if (info.createdNewSpreadsheet) {
       notify('success', 'สร้าง Google Spreadsheet ใหม่พร้อม 11 แท็บเรียบร้อยแล้ว');
     } else {
@@ -224,6 +348,16 @@ export default function App() {
     }
     await fetchShopData();
   };
+
+  if (restoringAuth) {
+    return (
+      <div className="min-h-screen bg-[#F3EFEA] flex items-center justify-center p-6">
+        <div className="panel" style={{ maxWidth: 420, textAlign: 'center' }}>
+          <div className="empty">กำลังตรวจสอบสถานะการเข้าสู่ระบบ...</div>
+        </div>
+      </div>
+    );
+  }
 
   if (!authState.authenticated) {
     return (
@@ -307,7 +441,7 @@ export default function App() {
             </nav>
           </div>
           <div className="sidebar-logout">
-            <button type="button" onClick={() => handleLogout(false)}>
+            <button type="button" onClick={() => handleLogout()}>
               <LogOut className="w-4 h-4 shrink-0" />
               <span>ออกจากระบบ</span>
             </button>
@@ -342,13 +476,36 @@ export default function App() {
               <button
                 type="button"
                 className="v4-btn secondary min-[1001px]:hidden"
-                onClick={() => handleLogout(false)}
+                onClick={() => handleLogout()}
               >
                 <LogOut className="w-4 h-4" />
                 <span>ออกจากระบบ</span>
               </button>
             </div>
           </div>
+
+        {needsGoogleReauth && (
+          <div className="panel" style={{ borderColor: '#F5DC93', background: '#FFFDF5' }}>
+            <div className="section-head" style={{ marginBottom: 0 }}>
+              <div>
+                <div style={{ fontWeight: 700, color: '#593F10' }}>
+                  สิทธิ์เชื่อมต่อ Google Sheets หมดอายุชั่วคราว (ครบ 1 ชม.)
+                </div>
+                <div className="muted">
+                  ระบบยังคงล็อกอินค้างไว้ให้โดยไม่ออกจากระบบ กดปุ่มด้านขวาเพื่อต่ออายุสิทธิ์ Google Sheets ต่อได้ทันที
+                </div>
+              </div>
+              <button
+                type="button"
+                className="v4-btn"
+                onClick={handleRenewGoogleAuth}
+                disabled={reauthing}
+              >
+                {reauthing ? 'กำลังต่ออายุสิทธิ์...' : 'ต่ออายุสิทธิ์ Google Sheets'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {loadingData && !shopData ? (
           <div className="panel">
@@ -358,15 +515,26 @@ export default function App() {
           <div className="panel">
             <div className="notice bad">{loadError}</div>
             <div className="flex flex-wrap gap-2 mt-3">
-              <button type="button" className="v4-btn" onClick={fetchShopData}>
-                ลองโหลดใหม่อีกครั้ง
-              </button>
+              {needsGoogleReauth ? (
+                <button
+                  type="button"
+                  className="v4-btn"
+                  onClick={handleRenewGoogleAuth}
+                  disabled={reauthing}
+                >
+                  {reauthing ? 'กำลังต่ออายุสิทธิ์...' : 'ต่ออายุสิทธิ์ Google Sheets'}
+                </button>
+              ) : (
+                <button type="button" className="v4-btn" onClick={fetchShopData}>
+                  ลองโหลดใหม่อีกครั้ง
+                </button>
+              )}
               <button
                 type="button"
                 className="v4-btn secondary"
-                onClick={() => handleLogout(false)}
+                onClick={() => handleLogout()}
               >
-                เข้าสู่ระบบด้วย Google ใหม่
+                ออกจากระบบ
               </button>
             </div>
           </div>
@@ -474,7 +642,7 @@ export default function App() {
               <SettingsView
                 data={shopData}
                 currentEmail={authState.email}
-                onSwitchGmail={() => handleLogout(false)}
+                onSwitchGmail={() => handleLogout()}
                 onRefresh={fetchShopData}
                 notify={notify}
               />
