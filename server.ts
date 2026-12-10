@@ -474,13 +474,6 @@ async function startServer() {
           };
         }
 
-        if (actorEmail && !isOwnerEmailAllowed(actorEmail, data.settings.ownerEmail)) {
-          return {
-            error: `บัญชี ${actorEmail} ไม่ใช่เจ้าของกิจการที่ลงทะเบียนไว้ (${data.settings.ownerEmail})`,
-            status: 403 as const,
-          };
-        }
-
         const effectiveEmail =
           actorEmail || data.settings.ownerEmail || `${username}@shop.local`;
         const now = new Date().toISOString();
@@ -625,13 +618,6 @@ async function startServer() {
         sheetInit.spreadsheetId,
         sheetInit.spreadsheetUrl
       );
-
-      if (bridgeEmail && !isOwnerEmailAllowed(bridgeEmail, data.settings.ownerEmail)) {
-        res.status(403).json({
-          error: `บัญชี ${bridgeEmail} ไม่ใช่เจ้าของกิจการที่ลงทะเบียนไว้ (${data.settings.ownerEmail})`,
-        });
-        return;
-      }
 
       let matchedUser: {
         id: string;

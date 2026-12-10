@@ -1,2 +1,2 @@
-export const DEFAULT_SPREADSHEET_ID = '14-AEXjp0h_jiyoFF4TnqHP2LCqCbnyW9e22TYYTE9bY';
-export const DEFAULT_CONNECT_EMAIL = 'patarawadee4545@gmail.com';
+export const DEFAULT_SPREADSHEET_ID = '1TLC6N-bYVw-FSzW24aEHZGe1Q2qUulzlJXF32wZo4H8';
+export const DEFAULT_CONNECT_EMAIL = '';

@@ -7,7 +7,6 @@ import {
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { DEFAULT_CONNECT_EMAIL } from '../config/spreadsheetConfig';
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -80,7 +79,7 @@ export const initGoogleAuth = (
 };
 
 export const googleSignIn = async (
-  loginHint: string = DEFAULT_CONNECT_EMAIL
+  loginHint = ''
 ): Promise<{
   user: User;
   accessToken: string;

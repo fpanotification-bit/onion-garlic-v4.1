@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Sprout, AlertCircle, Mail } from 'lucide-react';
+import { ShieldCheck, Sprout, AlertCircle } from 'lucide-react';
 import type { ShopUserRole } from '../types/shop';
 import { googleSignIn, signOutGoogle } from '../services/googleAuth';
 import { api, setSessionToken } from '../services/apiClient';
-import { DEFAULT_CONNECT_EMAIL, DEFAULT_SPREADSHEET_ID } from '../config/spreadsheetConfig';
+import { DEFAULT_SPREADSHEET_ID } from '../config/spreadsheetConfig';
 
 interface LoginScreenProps {
   onAuthenticated: (info: {
@@ -18,7 +18,6 @@ interface LoginScreenProps {
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => {
-  const [connectEmailHint, setConnectEmailHint] = useState(DEFAULT_CONNECT_EMAIL);
   const [customSheetOpen, setCustomSheetOpen] = useState(false);
   const [customSpreadsheetId, setCustomSpreadsheetId] = useState(DEFAULT_SPREADSHEET_ID);
   const [confirmCustomSheet, setConfirmCustomSheet] = useState(true);
@@ -36,7 +35,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
     }
     setBusy(true);
     try {
-      const { idToken, accessToken } = await googleSignIn(connectEmailHint);
+      const { idToken, accessToken } = await googleSignIn();
       const res = await api.loginWithGoogle(
         idToken,
         trimmedSheetId || DEFAULT_SPREADSHEET_ID,
@@ -93,30 +92,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
             </div>
           )}
 
-          <div className="space-y-4">
+          <div className="space-y-5">
             <div className="space-y-2.5">
               <h2 className="text-base font-bold text-[#241F2B]">
-                เข้าสู่ระบบด้วยอีเมล Gmail
+                เข้าสู่ระบบด้วยอีเมล Google
               </h2>
               <p className="text-sm text-[#766E80] leading-relaxed">
-                เข้าสู่ระบบด้วยบัญชี Gmail เพื่อดึงข้อมูลและบันทึกลงใน Google Sheets ออนไลน์โดยตรง
-                (ไม่จำกัดเฉพาะอีเมลเจ้าของร้าน)
+                เข้าสู่ระบบด้วยบัญชี Gmail ใดก็ได้ที่ได้รับสิทธิ์เข้าถึง Google Sheets นี้
+                (ระบบไม่จำกัดอีเมลเจ้าของร้าน)
               </p>
-
-              <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#ECE7E1] space-y-1.5">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#4B4256]">
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>บัญชี Gmail ที่ต้องการเชื่อมต่อ</span>
-                </label>
-                <input
-                  type="email"
-                  value={connectEmailHint}
-                  onChange={(e) => setConnectEmailHint(e.target.value)}
-                  placeholder="ระบุอีเมล Gmail (หรือปล่อยว่างเพื่อเลือกในหน้าต่าง Google)"
-                  className="w-full px-3 py-2 text-xs font-mono border border-[#DFD8CF] rounded-lg bg-white text-[#241F2B] focus:outline-none focus:border-[#4B4256]"
-                />
-              </div>
-
               <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#ECE7E1] text-xs text-[#493F52] space-y-1">
                 <div className="font-semibold text-[#4B4256]">ฐานข้อมูล Google Sheets ที่เชื่อมต่อ:</div>
                 <div className="font-mono break-all text-[11px] text-[#766E80]">{activeTargetId}</div>
@@ -214,7 +198,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
             <div className="pt-3 border-t border-[#ECE7E1] flex items-center gap-2 text-xs text-[#766E80]">
               <ShieldCheck className="w-4 h-4 text-[#4B4256] shrink-0" />
-              <span>เข้าสู่ระบบด้วยบัญชี Gmail ใดก็ได้ที่มีสิทธิ์ใช้งาน Google Sheets นี้</span>
+              <span>บัญชี Google ใดก็ได้ที่ได้รับสิทธิ์ใน Google Sheet สามารถเข้าใช้งานได้</span>
             </div>
           </div>
         </div>
