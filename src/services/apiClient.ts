@@ -91,25 +91,42 @@ async function apiFetch<T>(
   }
 
   const text = await res.text();
+  const trimmedText = text.trim();
   let json: Record<string, unknown> = {};
+  let isNonJsonResponse = trimmedText.length === 0;
   let isHtmlProxyResponse = false;
-  try {
-    json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    isHtmlProxyResponse = text.trim().startsWith('<');
-    const cleanText = isHtmlProxyResponse
-      ? `พร็อกซีปฏิเสธคำขอ (HTTP ${res.status})`
-      : text;
-    json = { error: cleanText || 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์' };
+  if (!isNonJsonResponse) {
+    try {
+      json = JSON.parse(trimmedText) as Record<string, unknown>;
+    } catch {
+      isNonJsonResponse = true;
+      isHtmlProxyResponse = trimmedText.startsWith('<');
+      const cleanText = isHtmlProxyResponse
+        ? `พร็อกซีปฏิเสธคำขอ (HTTP ${res.status})`
+        : trimmedText;
+      json = { error: cleanText || 'เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์' };
+    }
+  }
+
+  if (res.ok && isNonJsonResponse) {
+    throw new ApiError(
+      'พร็อกซีส่งคืนหน้าเว็บแทนข้อมูล API',
+      res.status,
+      false,
+      true
+    );
   }
 
   if (!res.ok) {
-    if (res.status === 401 && requireAuth) {
+    const proxyBlocked =
+      res.status === 405 ||
+      (isNonJsonResponse &&
+        (res.status === 403 || res.status === 404 || res.status >= 500));
+
+    if (res.status === 401 && requireAuth && !proxyBlocked) {
       cachedSessionToken = null;
       onSessionExpiredCallback?.();
     }
-    const proxyBlocked =
-      isHtmlProxyResponse && (res.status === 403 || res.status === 404 || res.status >= 500);
     throw new ApiError(
       String(json.error || `เกิดข้อผิดพลาด (${res.status})`),
       res.status,
@@ -190,6 +207,7 @@ export const api = {
     try {
       return await apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }, true);
     } finally {
+      transportMode = 'server';
       await directSheetsApi.logout();
     }
   },
