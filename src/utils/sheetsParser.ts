@@ -17,7 +17,7 @@ import type {
   ShopSettings,
   Supplier,
 } from '../types/shop.ts';
-import { normalizeDateISO } from './calculations.ts';
+import { normalizeDateISO, tryParseDateISO } from './calculations.ts';
 
 export const SHEET_TABS = {
   Products: ['id', 'code', 'name', 'unitKg', 'active', 'createdAt', 'updatedAt'],
@@ -854,6 +854,10 @@ export function buildShopDataFromBatchGet(params: {
     return custByNameOrCode.get(val.toLowerCase()) || val;
   };
 
+  const parseRecordDate = (rawDate: unknown, fallbackCreatedAt?: unknown): string => {
+    return tryParseDateISO(rawDate) || tryParseDateISO(fallbackCreatedAt) || normalizeDateISO(undefined);
+  };
+
   const purchases: Purchase[] = (rowsByTab.get('Purchases') || []).map((r) => {
     const qty = toNum(r.qty, 0);
     const unitKg = toNum(r.unitKg, 10);
@@ -864,7 +868,7 @@ export function buildShopDataFromBatchGet(params: {
     const totalAmount = totalAmountRaw > 0 ? totalAmountRaw : totalKg * pricePerKg;
     return {
       id: r.id,
-      date: normalizeDateISO(r.date),
+      date: parseRecordDate(r.date, r.createdAt),
       productId: resolveProductId(r.productId),
       supplierId: resolveSupplierId(r.supplierId),
       qty: qty || totalKg,
@@ -880,7 +884,7 @@ export function buildShopDataFromBatchGet(params: {
 
   const loads: Load[] = (rowsByTab.get('Loads') || []).map((r) => ({
     id: r.id,
-    date: normalizeDateISO(r.date),
+    date: parseRecordDate(r.date, r.createdAt),
     loadType: toStr(r.loadType) || 'ส่งลูกค้า',
     productId: resolveProductId(r.productId),
     customerId: resolveCustomerId(r.customerId),
@@ -900,7 +904,7 @@ export function buildShopDataFromBatchGet(params: {
     return {
       id: r.id,
       billNo: toStr(r.billNo),
-      date: normalizeDateISO(r.date),
+      date: parseRecordDate(r.date, r.createdAt),
       loadId,
       productId: resolveProductId(r.productId),
       customerId: resolveCustomerId(r.customerId),
@@ -916,7 +920,7 @@ export function buildShopDataFromBatchGet(params: {
 
   const collections: Collection[] = (rowsByTab.get('Collections') || []).map((r) => ({
     id: r.id,
-    date: normalizeDateISO(r.date),
+    date: parseRecordDate(r.date, r.createdAt),
     billId: toStr(r.billId),
     billNo: toStr(r.billNo),
     billDate: r.billDate ? normalizeDateISO(r.billDate) : '',
@@ -932,7 +936,7 @@ export function buildShopDataFromBatchGet(params: {
 
   const claims: Claim[] = (rowsByTab.get('Claims') || []).map((r) => ({
     id: r.id,
-    date: normalizeDateISO(r.date),
+    date: parseRecordDate(r.date, r.createdAt),
     productId: resolveProductId(r.productId),
     supplierId: resolveSupplierId(r.supplierId),
     weightKg: toNum(r.weightKg, 0),
@@ -949,7 +953,7 @@ export function buildShopDataFromBatchGet(params: {
 
   const expenses: Expense[] = (rowsByTab.get('Expenses') || []).map((r) => ({
     id: r.id,
-    date: normalizeDateISO(r.date),
+    date: parseRecordDate(r.date, r.createdAt),
     category: toStr(r.category) || 'อื่นๆ',
     amount: toNum(r.amount, 0),
     description: toStr(r.description),

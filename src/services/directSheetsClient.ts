@@ -1345,14 +1345,17 @@ export const directSheetsApi = {
       const existing = data.purchases.find((p) => p.id === id);
       if (!existing) throw new ApiError('ไม่พบรายการซื้อ', 404);
 
+      const qtyChanged = payload.qty !== undefined || payload.unitKg !== undefined;
+      const priceChanged = payload.pricePerKg !== undefined;
       const qty = Number(payload.qty ?? existing.qty);
       const unitKg = Number(payload.unitKg ?? existing.unitKg);
       const pricePerKg = Number(payload.pricePerKg ?? existing.pricePerKg);
       if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitKg) || unitKg <= 0) {
         throw new ApiError('จำนวนและน้ำหนักต่อหน่วยต้องมากกว่า 0', 400);
       }
-      const totalKg = round3(qty * unitKg);
-      const totalAmount = round2(totalKg * pricePerKg);
+      const totalKg = qtyChanged ? round3(qty * unitKg) : existing.totalKg;
+      const totalAmount =
+        qtyChanged || priceChanged ? round2(totalKg * pricePerKg) : existing.totalAmount;
 
       const record: Purchase = {
         ...existing,

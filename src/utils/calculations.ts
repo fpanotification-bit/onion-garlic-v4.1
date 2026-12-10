@@ -188,10 +188,10 @@ export function getTodayISO(): string {
 export function tryParseDateISO(input: unknown): string | null {
   if (input === undefined || input === null || input === '') return null;
 
-  // Google Sheets / Excel serial date number (approx 1954 to 2173)
-  if (typeof input === 'number' || /^\d{5}(\.\d+)?$/.test(String(input).trim())) {
+  // Google Sheets / Excel serial date number (handles CE 1954-2173 and BE-year serials like 244693)
+  if (typeof input === 'number' || /^\d{5,6}(\.\d+)?$/.test(String(input).trim())) {
     const num = Number(input);
-    if (Number.isFinite(num) && num >= 20000 && num <= 100000) {
+    if (Number.isFinite(num) && num >= 20000 && num <= 300000) {
       const utcMs = Date.UTC(1899, 11, 30) + Math.floor(num) * 86400000;
       const dt = new Date(utcMs);
       return formatYMDParts(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
@@ -243,11 +243,13 @@ export function tryParseDateISO(input: unknown): string | null {
     }
   }
 
-  // 4. Generic JS Date fallback
-  const d = new Date(s);
-  if (!Number.isNaN(d.getTime())) {
-    const formatted = formatYMDParts(d.getFullYear(), d.getMonth() + 1, d.getDate());
-    if (formatted) return formatted;
+  // 4. Generic JS Date fallback (skip bare numbers like "0" which JS turns into 2000-01-01)
+  if (!/^\d+(\.\d+)?$/.test(s) && /\d{4}/.test(s)) {
+    const d = new Date(s);
+    if (!Number.isNaN(d.getTime())) {
+      const formatted = formatYMDParts(d.getFullYear(), d.getMonth() + 1, d.getDate());
+      if (formatted) return formatted;
+    }
   }
 
   return null;

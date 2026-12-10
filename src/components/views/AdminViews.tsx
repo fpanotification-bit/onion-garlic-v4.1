@@ -16,6 +16,7 @@ import {
   formatThaiDateTime,
   getTodayISO,
   niceDate,
+  normalizeDateISO,
   parseYMD,
   toYMD,
 } from '../../utils/calculations';
@@ -434,6 +435,26 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
 }) => {
   const [newSheetId, setNewSheetId] = useState('');
   const [connecting, setConnecting] = useState(false);
+  const [repairDate, setRepairDate] = useState(getTodayISO());
+  const [repairConfirmOpen, setRepairConfirmOpen] = useState(false);
+  const [repairingDates, setRepairingDates] = useState(false);
+
+  const oldYearSummary = useMemo(() => {
+    const purchases = data.purchases.filter((x) => (x.date || '') < '2010-01-01');
+    const loads = data.loads.filter((x) => (x.date || '') < '2010-01-01');
+    const bills = data.bills.filter((x) => (x.date || '') < '2010-01-01');
+    const collections = data.collections.filter((x) => (x.date || '') < '2010-01-01');
+    const claims = data.claims.filter((x) => (x.date || '') < '2010-01-01');
+    const expenses = data.expenses.filter((x) => (x.date || '') < '2010-01-01');
+    const total =
+      purchases.length +
+      loads.length +
+      bills.length +
+      collections.length +
+      claims.length +
+      expenses.length;
+    return { purchases, loads, bills, collections, claims, expenses, total };
+  }, [data]);
 
   // Purge old history state (matches V4)
   const defaultPurgeDate = useMemo(() => {
@@ -611,6 +632,30 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
     }
   };
 
+  const handleRunDateRepair = async () => {
+    if (oldYearSummary.total === 0) return;
+    const targetDate = normalizeDateISO(repairDate);
+    setRepairingDates(true);
+    try {
+      for (const x of oldYearSummary.purchases) await api.updatePurchase(x.id, { date: targetDate });
+      for (const x of oldYearSummary.loads) await api.updateLoad(x.id, { date: targetDate });
+      for (const x of oldYearSummary.bills) await api.updateBill(x.id, { date: targetDate });
+      for (const x of oldYearSummary.collections) await api.updateCollection(x.id, { date: targetDate });
+      for (const x of oldYearSummary.claims) await api.updateClaim(x.id, { date: targetDate });
+      for (const x of oldYearSummary.expenses) await api.updateExpense(x.id, { date: targetDate });
+      setRepairConfirmOpen(false);
+      notify(
+        'success',
+        `อัปเดตวันที่เป็น ${niceDate(targetDate)} เรียบร้อย ${oldYearSummary.total} รายการบน Google Sheets`
+      );
+      await onRefresh();
+    } catch (err: unknown) {
+      notify('error', (err as Error).message || 'อัปเดตวันที่ไม่สำเร็จ');
+    } finally {
+      setRepairingDates(false);
+    }
+  };
+
   const planNow = computePurgePlan();
   const planTotal =
     planNow.purchases.length +
@@ -738,6 +783,36 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {oldYearSummary.total > 0 && (
+          <div className="notice warn" style={{ marginTop: 14 }}>
+            <div>
+              พบ <b>{oldYearSummary.total}</b> รายการใน Google Sheets ที่วันที่เป็นปีเก่าก่อน 2553
+              (เช่น <b>1/1/2543</b> จากยอดสต็อกยกมาอัตโนมัติ: ซื้อ {oldYearSummary.purchases.length} · ขึ้นรถ{' '}
+              {oldYearSummary.loads.length} · บิล {oldYearSummary.bills.length} · เก็บเงิน{' '}
+              {oldYearSummary.collections.length} · เคลม {oldYearSummary.claims.length} · ค่าใช้จ่าย{' '}
+              {oldYearSummary.expenses.length})
+            </div>
+            <div className="toolbar" style={{ marginTop: 8, marginBottom: 0 }}>
+              <input
+                type="date"
+                value={repairDate}
+                onChange={(e) => setRepairDate(coerceDateInputValue(e.target.value))}
+              />
+              <span className="muted">({niceDate(normalizeDateISO(repairDate))} พ.ศ.)</span>
+              <button
+                type="button"
+                className="v4-btn small"
+                disabled={repairingDates}
+                onClick={() => setRepairConfirmOpen(true)}
+              >
+                {repairingDates
+                  ? 'กำลังอัปเดต...'
+                  : `แก้ปีรายการเก่าทั้งหมด (${oldYearSummary.total} รายการ) บน Google Sheets`}
+              </button>
             </div>
           </div>
         )}
@@ -890,6 +965,17 @@ export const DataManagementView: React.FC<DataManagementViewProps> = ({
         busy={purging}
         onCancel={() => setPurgeConfirmOpen(false)}
         onConfirm={handleRunPurge}
+      />
+
+      <ConfirmModal
+        open={repairConfirmOpen}
+        title="ยืนยันอัปเดตวันที่รายการปีเก่าบน Google Sheets"
+        message={`ต้องการเปลี่ยนวันที่ของรายการปีเก่าก่อน 2553 (${oldYearSummary.total} รายการ) เป็นวันที่ ${niceDate(normalizeDateISO(repairDate))} บน Google Sheets ใช่หรือไม่?`}
+        confirmLabel="ยืนยันอัปเดต"
+        variant="warning"
+        busy={repairingDates}
+        onCancel={() => setRepairConfirmOpen(false)}
+        onConfirm={handleRunDateRepair}
       />
     </div>
   );

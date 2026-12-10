@@ -834,14 +834,17 @@ async function startServer() {
         const existing = data.purchases.find((p) => p.id === id);
         if (!existing) return null;
 
+        const qtyChanged = req.body?.qty !== undefined || req.body?.unitKg !== undefined;
+        const priceChanged = req.body?.pricePerKg !== undefined;
         const qty = Number(req.body?.qty ?? existing.qty);
         const unitKg = Number(req.body?.unitKg ?? existing.unitKg);
         const pricePerKg = Number(req.body?.pricePerKg ?? existing.pricePerKg);
         if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitKg) || unitKg <= 0) {
           throw new Error('จำนวนและน้ำหนักต่อหน่วยต้องมากกว่า 0');
         }
-        const totalKg = round3(qty * unitKg);
-        const totalAmount = round2(totalKg * pricePerKg);
+        const totalKg = qtyChanged ? round3(qty * unitKg) : existing.totalKg;
+        const totalAmount =
+          qtyChanged || priceChanged ? round2(totalKg * pricePerKg) : existing.totalAmount;
 
         const record: Purchase = {
           ...existing,

@@ -195,6 +195,14 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
   // Delete confirm
   const [deleteTarget, setDeleteTarget] = useState<Purchase | null>(null);
+  const [fixYearDate, setFixYearDate] = useState(getTodayISO());
+  const [fixYearConfirmOpen, setFixYearConfirmOpen] = useState(false);
+  const [fixingYear, setFixingYear] = useState(false);
+
+  const legacyYearPurchases = useMemo(
+    () => data.purchases.filter((p) => (p.date || '') < '2010-01-01'),
+    [data.purchases]
+  );
 
   const resetForm = () => {
     setEditId(null);
@@ -283,6 +291,27 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
       notify('error', (err as Error).message || 'ลบไม่สำเร็จ');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleBulkFixYear = async () => {
+    if (legacyYearPurchases.length === 0) return;
+    const targetDate = normalizeDateISO(fixYearDate);
+    setFixingYear(true);
+    try {
+      for (const p of legacyYearPurchases) {
+        await api.updatePurchase(p.id, { date: targetDate });
+      }
+      setFixYearConfirmOpen(false);
+      notify(
+        'success',
+        `อัปเดตวันที่เป็น ${niceDate(targetDate)} เรียบร้อย ${legacyYearPurchases.length} รายการบน Google Sheets`
+      );
+      await onRefresh();
+    } catch (err: unknown) {
+      notify('error', (err as Error).message || 'อัปเดตวันที่ไม่สำเร็จ');
+    } finally {
+      setFixingYear(false);
     }
   };
 
@@ -484,6 +513,36 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
             </button>
           </div>
 
+          {legacyYearPurchases.length > 0 && (
+            <div className="notice warn" style={{ marginBottom: 12 }}>
+              <div>
+                พบ <b>{legacyYearPurchases.length}</b> รายการที่วันที่ใน Google Sheets เป็นปีเก่า
+                (เช่น <b>1/1/2543</b> จากยอดสต็อกยกมาอัตโนมัติ) — หากต้องการเปลี่ยนเป็นวันที่ปัจจุบันหรือวันที่เริ่มต้นรอบใหม่
+                สามารถแก้บน Google Sheets ได้ที่นี่:
+              </div>
+              <div className="toolbar" style={{ marginTop: 8, marginBottom: 0 }}>
+                <input
+                  type="date"
+                  value={fixYearDate}
+                  onChange={(e) => setFixYearDate(coerceDateInputValue(e.target.value))}
+                />
+                <span className="muted">
+                  ({niceDate(normalizeDateISO(fixYearDate))} พ.ศ.)
+                </span>
+                <button
+                  type="button"
+                  className="v4-btn small"
+                  disabled={fixingYear}
+                  onClick={() => setFixYearConfirmOpen(true)}
+                >
+                  {fixingYear
+                    ? 'กำลังอัปเดต...'
+                    : `อัปเดตวันที่ ${legacyYearPurchases.length} รายการบน Google Sheets`}
+                </button>
+              </div>
+            </div>
+          )}
+
           {filtered.length === 0 ? (
             <div className="empty">ยังไม่มีรายการซื้อ</div>
           ) : (
@@ -555,6 +614,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
         busy={busy}
         onCancel={() => setDeleteTarget(null)}
         onConfirm={handleDelete}
+      />
+
+      <ConfirmModal
+        open={fixYearConfirmOpen}
+        title="ยืนยันแก้ปีรายการบน Google Sheets"
+        message={`ต้องการเปลี่ยนวันที่ของรายการซื้อปีเก่า (${legacyYearPurchases.length} รายการ) เป็นวันที่ ${niceDate(normalizeDateISO(fixYearDate))} บน Google Sheets ใช่หรือไม่?`}
+        confirmLabel="ยืนยันอัปเดต"
+        variant="warning"
+        busy={fixingYear}
+        onCancel={() => setFixYearConfirmOpen(false)}
+        onConfirm={handleBulkFixYear}
       />
     </div>
   );
