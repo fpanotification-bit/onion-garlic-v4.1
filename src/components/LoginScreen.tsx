@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ShieldCheck, Sprout, AlertCircle } from 'lucide-react';
+import type { ShopUserRole } from '../types/shop';
 import { googleSignIn, signOutGoogle } from '../services/googleAuth';
 import { api, setSessionToken } from '../services/apiClient';
 import { DEFAULT_SPREADSHEET_ID } from '../config/spreadsheetConfig';
@@ -7,6 +8,10 @@ import { DEFAULT_SPREADSHEET_ID } from '../config/spreadsheetConfig';
 interface LoginScreenProps {
   onAuthenticated: (info: {
     email: string;
+    name?: string;
+    username?: string;
+    role?: ShopUserRole;
+    authMethod?: 'google' | 'password';
     expiresAt: number;
     createdNewSpreadsheet: boolean;
   }) => void;
@@ -39,11 +44,15 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
       setSessionToken(res.sessionToken);
       onAuthenticated({
         email: res.email,
+        name: res.name,
+        username: res.username,
+        role: res.role || 'owner',
+        authMethod: 'google',
         expiresAt: res.expiresAt,
         createdNewSpreadsheet: Boolean(res.createdNewSpreadsheet),
       });
     } catch (err: unknown) {
-      const msg = (err as Error).message || 'เข้าสู่ระบบด้วยอีเมล Google ไม่สำเร็จ';
+      const msg = (err as Error).message || 'เข้าสู่ระบบด้วยอีเมล Gmail ไม่สำเร็จ';
       setError(msg);
       try {
         await signOutGoogle();
@@ -86,11 +95,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
           <div className="space-y-5">
             <div className="space-y-2.5">
               <h2 className="text-base font-bold text-[#241F2B]">
-                เข้าสู่ระบบด้วยอีเมล Google
+                เข้าสู่ระบบด้วยอีเมล Gmail
               </h2>
               <p className="text-sm text-[#766E80] leading-relaxed">
-                เข้าสู่ระบบด้วยบัญชี Email Google ของเจ้าของร้านเพื่อดึงข้อมูลและบันทึกลงใน
-                Google Sheets ของร้านโดยตรง (ไม่ต้องใช้รหัสผ่านร้าน)
+                เข้าสู่ระบบด้วยบัญชี Gmail เพื่อดึงข้อมูลและบันทึกลงใน Google Sheets ออนไลน์โดยตรง
+                (ไม่จำกัดเฉพาะอีเมลเจ้าของร้าน)
               </p>
               <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#ECE7E1] text-xs text-[#493F52] space-y-1">
                 <div className="font-semibold text-[#4B4256]">ฐานข้อมูล Google Sheets ที่เชื่อมต่อ:</div>
@@ -138,7 +147,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
                   </svg>
                 </div>
                 <span className="gsi-material-button-contents">
-                  {busy ? 'กำลังเข้าสู่ระบบด้วยอีเมล Google...' : 'Sign in with Google'}
+                  {busy ? 'กำลังเข้าสู่ระบบด้วยอีเมล Gmail...' : 'Sign in with Google'}
                 </span>
               </div>
             </button>
@@ -189,7 +198,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onAuthenticated }) => 
 
             <div className="pt-3 border-t border-[#ECE7E1] flex items-center gap-2 text-xs text-[#766E80]">
               <ShieldCheck className="w-4 h-4 text-[#4B4256] shrink-0" />
-              <span>ยืนยันสิทธิ์ด้วยอีเมล Google ของเจ้าของกิจการเท่านั้น</span>
+              <span>เข้าสู่ระบบด้วยบัญชี Gmail ใดก็ได้ที่มีสิทธิ์ใช้งาน Google Sheets นี้</span>
             </div>
           </div>
         </div>

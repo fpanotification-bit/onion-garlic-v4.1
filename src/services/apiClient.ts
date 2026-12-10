@@ -11,6 +11,8 @@ import type {
   Purchase,
   ShopData,
   ShopSettings,
+  ShopUserRole,
+  ShopUserSummary,
   Supplier,
 } from '../types/shop';
 import { ApiError } from './apiError';
@@ -54,6 +56,9 @@ async function apiFetch<T>(
     'Content-Type': 'application/json',
     ...((options.headers as Record<string, string>) || {}),
   };
+  if (requireAuth && cachedSessionToken && !headers['x-session-token']) {
+    headers['x-session-token'] = cachedSessionToken;
+  }
 
   const googleToken = googleTokenOverride || getGoogleAccessToken();
 
@@ -131,7 +136,8 @@ async function apiFetch<T>(
       String(json.error || `เกิดข้อผิดพลาด (${res.status})`),
       res.status,
       Boolean(json.requiresConfirmation),
-      proxyBlocked
+      proxyBlocked,
+      Boolean(json.requiresGoogleBridge)
     );
   }
 
@@ -162,8 +168,34 @@ export interface GoogleLoginResponse {
   email: string;
   name: string;
   picture: string;
+  username?: string;
+  role?: ShopUserRole;
+  authMethod?: 'google' | 'password';
   spreadsheetId: string;
   createdNewSpreadsheet: boolean;
+}
+
+export interface PasswordStatusResponse {
+  hasServiceAccount: boolean;
+  serviceAccountEmail: string;
+  hasGoogleAccess: boolean;
+  hasEnvPasscode: boolean;
+  needsInitialSetup: boolean;
+  userCount: number;
+}
+
+const SERVER_ONLY_PROXY_ERROR =
+  'การเข้าสู่ระบบหรือจัดการบัญชี User / Password ต้องทำงานผ่านเซิร์ฟเวอร์แอป (กรุณาเปิดผ่าน Development URL หรือรัน node server.ts)';
+
+async function serverOnlyCall<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err: unknown) {
+    if (err instanceof ApiError && err.isProxyBlocked) {
+      throw new ApiError(SERVER_ONLY_PROXY_ERROR, err.status || 405, false, true);
+    }
+    throw err;
+  }
 }
 
 export const api = {
@@ -199,6 +231,77 @@ export const api = {
     }
   },
 
+  getPasswordStatus: (
+    spreadsheetId?: string,
+    googleAccessToken?: string | null,
+    firebaseIdToken?: string
+  ): Promise<PasswordStatusResponse> =>
+    serverOnlyCall(() =>
+      apiFetch<PasswordStatusResponse>(
+        '/api/auth/password-status',
+        {
+          method: 'POST',
+          body: JSON.stringify({ spreadsheetId, firebaseIdToken }),
+        },
+        false,
+        googleAccessToken
+      )
+    ),
+
+  setupPasswordAdmin: (payload: {
+    username: string;
+    displayName?: string;
+    password: string;
+    spreadsheetId?: string;
+    firebaseIdToken?: string;
+    googleAccessToken?: string | null;
+  }): Promise<GoogleLoginResponse> =>
+    serverOnlyCall(async () => {
+      transportMode = 'server';
+      const token = payload.googleAccessToken || getGoogleAccessToken() || undefined;
+      return apiFetch<GoogleLoginResponse>(
+        '/api/auth/setup-password',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            username: payload.username,
+            displayName: payload.displayName,
+            password: payload.password,
+            spreadsheetId: payload.spreadsheetId,
+            firebaseIdToken: payload.firebaseIdToken,
+          }),
+        },
+        false,
+        token
+      );
+    }),
+
+  loginWithPassword: (payload: {
+    username: string;
+    password: string;
+    spreadsheetId?: string;
+    firebaseIdToken?: string;
+    googleAccessToken?: string | null;
+  }): Promise<GoogleLoginResponse> =>
+    serverOnlyCall(async () => {
+      transportMode = 'server';
+      const token = payload.googleAccessToken || getGoogleAccessToken() || undefined;
+      return apiFetch<GoogleLoginResponse>(
+        '/api/auth/password-login',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            username: payload.username,
+            password: payload.password,
+            spreadsheetId: payload.spreadsheetId,
+            firebaseIdToken: payload.firebaseIdToken,
+          }),
+        },
+        false,
+        token
+      );
+    }),
+
   logout: async () => {
     if (transportMode === 'direct') {
       transportMode = 'server';
@@ -215,11 +318,15 @@ export const api = {
   verifySession: () =>
     withProxyFallback(
       async () => {
-        const res = await apiFetch<{ valid: boolean; email: string; expiresAt: number }>(
-          '/api/auth/verify',
-          { method: 'POST' },
-          true
-        );
+        const res = await apiFetch<{
+          valid: boolean;
+          email: string;
+          username?: string;
+          name?: string;
+          role?: ShopUserRole;
+          authMethod?: 'google' | 'password';
+          expiresAt: number;
+        }>('/api/auth/verify', { method: 'POST' }, true);
         directSheetsApi.syncDirectAuthContext({ email: res.email, expiresAt: res.expiresAt });
         return res;
       },
@@ -523,6 +630,41 @@ export const api = {
           body: JSON.stringify(payload),
         }),
       () => directSheetsApi.updateSettings(payload)
+    ),
+
+  // Shop Users (server-only, scrypt hashes stored in Google Sheets Settings)
+  createShopUser: (payload: {
+    username: string;
+    displayName?: string;
+    role: ShopUserRole;
+    password: string;
+  }) =>
+    serverOnlyCall(() =>
+      apiFetch<ShopUserSummary>('/api/shop/users', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    ),
+  updateShopUser: (
+    id: string,
+    payload: {
+      displayName?: string;
+      role?: ShopUserRole;
+      active?: boolean;
+      password?: string;
+    }
+  ) =>
+    serverOnlyCall(() =>
+      apiFetch<ShopUserSummary>(`/api/shop/users/${encodeURIComponent(id)}/update`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      })
+    ),
+  deleteShopUser: (id: string) =>
+    serverOnlyCall(() =>
+      apiFetch<{ ok: boolean }>(`/api/shop/users/${encodeURIComponent(id)}/delete`, {
+        method: 'POST',
+      })
     ),
 
   // Import JSON

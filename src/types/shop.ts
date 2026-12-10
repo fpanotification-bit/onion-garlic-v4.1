@@ -148,6 +148,22 @@ export interface AuditLogEntry {
 
 export type CostMethod = 'UNSPECIFIED' | 'WEIGHTED_AVG' | 'CASH_FLOW';
 
+export type ShopUserRole = 'owner' | 'staff';
+
+export interface ShopUserSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  role: ShopUserRole;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShopUserRecord extends ShopUserSummary {
+  passwordHash: string;
+}
+
 export interface ShopSettings {
   ownerEmail: string;
   expenseCategories: string[];
@@ -156,6 +172,7 @@ export interface ShopSettings {
   sessionTimeoutMinutes: number;
   lastBackupDate: string;
   costMethod: CostMethod;
+  users?: ShopUserSummary[];
 }
 
 export interface SheetTabDiagnostic {

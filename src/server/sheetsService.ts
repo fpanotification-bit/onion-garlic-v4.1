@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { AuditLogEntry, ShopData } from '../types/shop.ts';
+import type { AuditLogEntry, ShopData, ShopUserRecord } from '../types/shop.ts';
 import { DEFAULT_SPREADSHEET_ID } from '../config/spreadsheetConfig.ts';
 import {
   buildShopDataFromBatchGet,
@@ -523,6 +523,7 @@ export async function readAllSheetDataRaw(
 ): Promise<{
   data: ShopData;
   ownerPasswordHash: string;
+  shopUsers: ShopUserRecord[];
   sheetMetaMap: Map<TabName, number>;
   tabTitleMap: Map<TabName, string>;
 }> {

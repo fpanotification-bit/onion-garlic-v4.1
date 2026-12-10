@@ -883,9 +883,8 @@ function requireActiveDirectContext(): {
   };
 }
 
-function isOwnerAllowed(email: string, sheetOwnerEmail?: string): boolean {
-  if (!sheetOwnerEmail || !sheetOwnerEmail.trim()) return true;
-  return email.toLowerCase().trim() === sheetOwnerEmail.trim().toLowerCase();
+function isOwnerAllowed(email: string, _sheetOwnerEmail?: string): boolean {
+  return Boolean(email && email.trim());
 }
 
 export const directSheetsApi = {
@@ -922,17 +921,6 @@ export const directSheetsApi = {
       sheetInit.spreadsheetId,
       sheetInit.spreadsheetUrl
     );
-
-    if (!isOwnerAllowed(identity.email, data.settings.ownerEmail)) {
-      throw new ApiError(
-        `บัญชี ${identity.email} ไม่ใช่เจ้าของกิจการที่ลงทะเบียนไว้ (${data.settings.ownerEmail})`,
-        403
-      );
-    }
-
-    if (!data.settings.ownerEmail) {
-      await upsertSettingValue(token, sheetInit.spreadsheetId, 'ownerEmail', identity.email);
-    }
 
     activeSheet = {
       spreadsheetId: sheetInit.spreadsheetId,
@@ -990,13 +978,6 @@ export const directSheetsApi = {
     const init = await withSheetLock(`connect_${email}`, () =>
       ensureSpreadsheetInitialized(token, email, targetIdInput)
     );
-    const { data } = await readAllSheetDataRaw(token, init.spreadsheetId, init.spreadsheetUrl);
-    if (!isOwnerAllowed(email, data.settings.ownerEmail)) {
-      throw new ApiError(
-        `สเปรดชีตนี้ลงทะเบียนเจ้าของเป็น ${data.settings.ownerEmail} ไม่ตรงกับบัญชีของคุณ`,
-        403
-      );
-    }
 
     activeSheet = { spreadsheetId: init.spreadsheetId, spreadsheetUrl: init.spreadsheetUrl };
     await appendAuditLog(token, init.spreadsheetId, {

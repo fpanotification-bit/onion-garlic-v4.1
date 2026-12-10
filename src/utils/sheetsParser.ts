@@ -15,6 +15,8 @@ import type {
   SheetTabDiagnostic,
   ShopData,
   ShopSettings,
+  ShopUserRecord,
+  ShopUserSummary,
   Supplier,
 } from '../types/shop.ts';
 import { normalizeDateISO, tryParseDateISO } from './calculations.ts';
@@ -668,6 +670,7 @@ export function buildShopDataFromBatchGet(params: {
 }): {
   data: ShopData;
   ownerPasswordHash: string;
+  shopUsers: ShopUserRecord[];
   sheetMetaMap: Map<TabName, number>;
   tabTitleMap: Map<TabName, string>;
 } {
@@ -996,6 +999,40 @@ export function buildShopDataFromBatchGet(params: {
       ? costMethodRaw
       : 'UNSPECIFIED';
 
+  const parseShopUsers = (raw: string | undefined): ShopUserRecord[] => {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((u): u is Record<string, unknown> => Boolean(u && typeof u === 'object'))
+        .map((u, idx) => ({
+          id: toStr(u.id).trim() || `usr_${idx + 1}`,
+          username: toStr(u.username).trim().toLowerCase(),
+          displayName: toStr(u.displayName).trim() || toStr(u.username).trim(),
+          role: (u.role === 'staff' ? 'staff' : 'owner') as 'owner' | 'staff',
+          active: toBool(u.active, true),
+          passwordHash: toStr(u.passwordHash).trim(),
+          createdAt: toStr(u.createdAt),
+          updatedAt: toStr(u.updatedAt),
+        }))
+        .filter((u) => u.username && u.passwordHash);
+    } catch {
+      return [];
+    }
+  };
+
+  const shopUsers = parseShopUsers(settingsMap.get('shopUsers'));
+  const safeUserSummaries: ShopUserSummary[] = shopUsers.map((u) => ({
+    id: u.id,
+    username: u.username,
+    displayName: u.displayName,
+    role: u.role,
+    active: u.active,
+    createdAt: u.createdAt,
+    updatedAt: u.updatedAt,
+  }));
+
   const settings: ShopSettings = {
     ownerEmail: settingsMap.get('ownerEmail') || '',
     expenseCategories: parseJsonArr(settingsMap.get('expenseCategories'), [
@@ -1018,6 +1055,7 @@ export function buildShopDataFromBatchGet(params: {
     sessionTimeoutMinutes: toNum(settingsMap.get('sessionTimeoutMinutes'), 480),
     lastBackupDate: settingsMap.get('lastBackupDate') || '',
     costMethod,
+    users: safeUserSummaries,
   };
 
   const ownerPasswordHash = settingsMap.get('ownerPasswordHash') || '';
@@ -1043,6 +1081,7 @@ export function buildShopDataFromBatchGet(params: {
       lastSyncedAt: new Date().toISOString(),
     },
     ownerPasswordHash,
+    shopUsers,
     sheetMetaMap,
     tabTitleMap,
   };

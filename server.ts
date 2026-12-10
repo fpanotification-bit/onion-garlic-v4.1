@@ -4,11 +4,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
+  checkLoginRateLimit,
+  clearLoginFailures,
+  clearServerGoogleBridgeToken,
   createSessionToken,
+  getEnvAdminCredentials,
+  getServerGoogleBridgeToken,
+  getServiceAccountAccessToken,
+  getServiceAccountInfo,
+  hashPassword,
   isOwnerEmailAllowed,
+  normalizeUsername,
+  recordLoginFailure,
   revokeSessionToken,
+  setServerGoogleBridgeToken,
   updateSessionGoogleToken,
+  validatePassword,
+  validateUsername,
+  verifyEnvPasscode,
   verifyGoogleIdentity,
+  verifyPassword,
   verifySessionToken,
 } from './src/server/authService.ts';
 import { DEFAULT_SPREADSHEET_ID } from './src/config/spreadsheetConfig.ts';
@@ -41,6 +56,9 @@ import type {
   Load,
   Product,
   Purchase,
+  ShopUserRecord,
+  ShopUserRole,
+  ShopUserSummary,
   Supplier,
 } from './src/types/shop.ts';
 import {
@@ -59,6 +77,10 @@ const ownerSpreadsheets = new Map<
 
 interface AuthedRequest extends Request {
   ownerEmail?: string;
+  userRole?: ShopUserRole;
+  authMethod?: 'google' | 'password';
+  username?: string;
+  displayName?: string;
   googleAccessToken?: string;
   spreadsheetId?: string;
   spreadsheetUrl?: string;
@@ -131,6 +153,19 @@ async function resolveOwnerSpreadsheet(
   return info;
 }
 
+async function resolveServerSheetAccessToken(
+  providedGoogleToken?: string,
+  sessionGoogleToken?: string
+): Promise<string> {
+  if (providedGoogleToken) return providedGoogleToken;
+  if (sessionGoogleToken) return sessionGoogleToken;
+  const bridge = getServerGoogleBridgeToken();
+  if (bridge) return bridge;
+  const saToken = await getServiceAccountAccessToken();
+  if (saToken) return saToken;
+  return '';
+}
+
 async function requireOwnerSession(
   req: AuthedRequest,
   res: Response,
@@ -147,15 +182,25 @@ async function requireOwnerSession(
     const providedGoogleToken = extractGoogleToken(req, false);
     if (providedGoogleToken && providedGoogleToken !== session.googleAccessToken) {
       updateSessionGoogleToken(session.sessionId, providedGoogleToken);
+      if (session.authMethod === 'google') {
+        setServerGoogleBridgeToken(providedGoogleToken, session.email);
+      }
     }
-    const googleAccessToken = providedGoogleToken || session.googleAccessToken || '';
+    const googleAccessToken = await resolveServerSheetAccessToken(
+      providedGoogleToken,
+      session.googleAccessToken
+    );
     if (!googleAccessToken) {
-      res.status(401).json({ error: 'ไม่พบสิทธิ์เชื่อมต่อ Google Sheets กรุณาเข้าสู่ระบบด้วย Google ใหม่' });
+      res.status(401).json({ error: 'ไม่พบสิทธิ์เชื่อมต่อ Google Sheets กรุณาเข้าสู่ระบบใหม่อีกครั้ง' });
       return;
     }
 
     const sheet = await resolveOwnerSpreadsheet(session.email, googleAccessToken);
     req.ownerEmail = session.email;
+    req.userRole = session.role;
+    req.authMethod = session.authMethod;
+    req.username = session.username;
+    req.displayName = session.displayName;
     req.googleAccessToken = googleAccessToken;
     req.spreadsheetId = sheet.spreadsheetId;
     req.spreadsheetUrl = sheet.spreadsheetUrl;
@@ -165,6 +210,14 @@ async function requireOwnerSession(
     const status = e.status === 401 || e.status === 403 ? e.status : 500;
     res.status(status).json({ error: e.message || 'ตรวจสอบสิทธิ์ไม่สำเร็จ' });
   }
+}
+
+function requireOwnerRole(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (req.userRole !== 'owner') {
+    res.status(403).json({ error: 'สิทธิ์นี้เฉพาะผู้ดูแล/เจ้าของร้าน (Owner) เท่านั้น' });
+    return;
+  }
+  next();
 }
 
 function makeId(prefix: string): string {
@@ -220,13 +273,6 @@ async function startServer() {
         return;
       }
 
-      if (!isOwnerEmailAllowed(identity.email)) {
-        res.status(403).json({
-          error: `บัญชี ${identity.email} ไม่ได้รับอนุญาตให้เข้าถึงระบบ (เฉพาะเจ้าของกิจการเท่านั้น)`,
-        });
-        return;
-      }
-
       const requestedSpreadsheetId =
         typeof req.body?.spreadsheetId === 'string' ? req.body.spreadsheetId.trim() : undefined;
 
@@ -244,17 +290,6 @@ async function startServer() {
         sheetInit.spreadsheetUrl
       );
 
-      if (!isOwnerEmailAllowed(identity.email, data.settings.ownerEmail)) {
-        res.status(403).json({
-          error: `บัญชี ${identity.email} ไม่ใช่เจ้าของกิจการที่ลงทะเบียนไว้ (${data.settings.ownerEmail})`,
-        });
-        return;
-      }
-
-      if (!data.settings.ownerEmail) {
-        await upsertSettingValue(googleToken, sheetInit.spreadsheetId, 'ownerEmail', identity.email);
-      }
-
       ownerSpreadsheets.set(identity.email, {
         spreadsheetId: sheetInit.spreadsheetId,
         spreadsheetUrl: sheetInit.spreadsheetUrl,
@@ -264,8 +299,14 @@ async function startServer() {
       const session = createSessionToken(
         identity.email,
         data.settings.sessionTimeoutMinutes,
-        googleToken
+        googleToken,
+        {
+          displayName: identity.name,
+          role: 'owner',
+          authMethod: 'google',
+        }
       );
+      setServerGoogleBridgeToken(googleToken, identity.email);
 
       await appendAuditLog(googleToken, sheetInit.spreadsheetId, {
         action: 'OWNER_LOGIN',
@@ -282,6 +323,8 @@ async function startServer() {
         email: identity.email,
         name: identity.name,
         picture: identity.picture,
+        role: 'owner',
+        authMethod: 'google',
         spreadsheetId: sheetInit.spreadsheetId,
         createdNewSpreadsheet: sheetInit.createdNew,
       });
@@ -291,8 +334,411 @@ async function startServer() {
     }
   });
 
+  const handlePasswordStatus = async (req: Request, res: Response) => {
+    try {
+      const providedGoogleToken = extractGoogleToken(req, true);
+      if (providedGoogleToken) {
+        const firebaseIdToken =
+          typeof req.body?.firebaseIdToken === 'string' ? req.body.firebaseIdToken : undefined;
+        const identity = await verifyGoogleIdentity(firebaseIdToken, providedGoogleToken);
+        if (!identity || !isOwnerEmailAllowed(identity.email)) {
+          res.status(403).json({ error: 'บัญชี Google นี้ไม่ได้รับอนุญาตให้เข้าถึงไฟล์ร้าน' });
+          return;
+        }
+        setServerGoogleBridgeToken(providedGoogleToken, identity.email);
+      }
+
+      const saInfo = getServiceAccountInfo();
+      const saToken = saInfo.configured ? await getServiceAccountAccessToken() : null;
+      const bridgeToken = providedGoogleToken || getServerGoogleBridgeToken();
+      const activeToken = saToken || bridgeToken || '';
+      const envAdmin = getEnvAdminCredentials();
+      const requestedSheetId =
+        typeof req.body?.spreadsheetId === 'string'
+          ? req.body.spreadsheetId.trim()
+          : typeof req.query?.spreadsheetId === 'string'
+            ? String(req.query.spreadsheetId).trim()
+            : '';
+
+      let userCount = 0;
+      let needsInitialSetup = false;
+      let sheetReadOk = false;
+
+      if (activeToken) {
+        try {
+          const targetId = parseSpreadsheetId(
+            requestedSheetId || process.env.SPREADSHEET_ID || DEFAULT_SPREADSHEET_ID
+          );
+          if (targetId) {
+            const { shopUsers } = await readAllSheetDataRaw(activeToken, targetId);
+            userCount = shopUsers.filter((u) => u.active).length;
+            sheetReadOk = true;
+            needsInitialSetup = !envAdmin && shopUsers.length === 0;
+          }
+        } catch {
+          // If reading fails (e.g., sheet not shared with service account yet), keep safe defaults
+          sheetReadOk = false;
+        }
+      }
+
+      res.json({
+        hasServiceAccount: saInfo.configured && Boolean(saToken),
+        serviceAccountEmail: saInfo.clientEmail,
+        hasGoogleAccess: Boolean(activeToken) && (sheetReadOk || Boolean(bridgeToken)),
+        hasEnvPasscode: Boolean(envAdmin),
+        needsInitialSetup,
+        userCount,
+      });
+    } catch (err: unknown) {
+      res.status(500).json({ error: (err as Error).message || 'ตรวจสอบสถานะระบบไม่สำเร็จ' });
+    }
+  };
+  app.get('/api/auth/password-status', handlePasswordStatus);
+  app.post('/api/auth/password-status', handlePasswordStatus);
+
+  app.post('/api/auth/setup-password', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rl = checkLoginRateLimit(`setup:${clientIp}`);
+    if (!rl.allowed) {
+      res.status(429).json({
+        error: `พยายามหลายครั้งเกินไป กรุณารออีก ${rl.retryAfterSec} วินาที`,
+      });
+      return;
+    }
+
+    try {
+      const envAdmin = getEnvAdminCredentials();
+      if (envAdmin) {
+        res.status(403).json({
+          error: 'ระบบตั้งค่ารหัสผ่านผู้ดูแลผ่านตัวแปรสภาพแวดล้อมแล้ว ไม่สามารถตั้งค่าซ้ำได้',
+        });
+        return;
+      }
+
+      const username = normalizeUsername(req.body?.username);
+      const displayName = String(req.body?.displayName || '').trim() || username;
+      const password = String(req.body?.password || '');
+      const requestedSpreadsheetId =
+        typeof req.body?.spreadsheetId === 'string' ? req.body.spreadsheetId.trim() : undefined;
+
+      const uErr = validateUsername(username);
+      if (uErr) {
+        res.status(400).json({ error: uErr });
+        return;
+      }
+      const pErr = validatePassword(password);
+      if (pErr) {
+        res.status(400).json({ error: pErr });
+        return;
+      }
+
+      const providedGoogleToken = extractGoogleToken(req, true);
+      let actorEmail = process.env.OWNER_EMAIL?.trim().toLowerCase() || '';
+      if (providedGoogleToken) {
+        const firebaseIdToken =
+          typeof req.body?.firebaseIdToken === 'string' ? req.body.firebaseIdToken : undefined;
+        const identity = await verifyGoogleIdentity(firebaseIdToken, providedGoogleToken);
+        if (!identity || !isOwnerEmailAllowed(identity.email)) {
+          res.status(403).json({ error: 'บัญชี Google นี้ไม่ได้รับอนุญาตให้ตั้งค่าร้าน' });
+          return;
+        }
+        actorEmail = identity.email;
+        setServerGoogleBridgeToken(providedGoogleToken, identity.email);
+      }
+
+      const googleToken = await resolveServerSheetAccessToken(providedGoogleToken);
+      if (!googleToken) {
+        res.status(400).json({
+          error:
+            'ยังไม่ได้เชื่อมต่อสิทธิ์ Google Sheets กรุณากดอนุญาตสิทธิ์ Google Sheets ครั้งแรก หรือตั้งค่า Service Account',
+          requiresGoogleBridge: true,
+        });
+        return;
+      }
+
+      const sheetInit = await withSheetLock(`setup_${requestedSpreadsheetId || 'default'}`, () =>
+        ensureSpreadsheetInitialized(googleToken, actorEmail || 'owner@shop.local', requestedSpreadsheetId)
+      );
+
+      const createdResult = await withSheetLock(sheetInit.spreadsheetId, async () => {
+        const { data, shopUsers } = await readAllSheetDataRaw(
+          googleToken,
+          sheetInit.spreadsheetId,
+          sheetInit.spreadsheetUrl
+        );
+
+        if (shopUsers.length > 0) {
+          return {
+            error: 'มีบัญชีผู้ดูแลในระบบแล้ว กรุณาเข้าสู่ระบบด้วย Username และ Password',
+            status: 403 as const,
+          };
+        }
+
+        if (actorEmail && !isOwnerEmailAllowed(actorEmail, data.settings.ownerEmail)) {
+          return {
+            error: `บัญชี ${actorEmail} ไม่ใช่เจ้าของกิจการที่ลงทะเบียนไว้ (${data.settings.ownerEmail})`,
+            status: 403 as const,
+          };
+        }
+
+        const effectiveEmail =
+          actorEmail || data.settings.ownerEmail || `${username}@shop.local`;
+        const now = new Date().toISOString();
+        const firstUser: ShopUserRecord = {
+          id: makeId('usr'),
+          username,
+          displayName,
+          role: 'owner',
+          active: true,
+          passwordHash: hashPassword(password),
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        await upsertSettingValue(
+          googleToken,
+          sheetInit.spreadsheetId,
+          'shopUsers',
+          JSON.stringify([firstUser])
+        );
+
+        if (!data.settings.ownerEmail && actorEmail) {
+          await upsertSettingValue(googleToken, sheetInit.spreadsheetId, 'ownerEmail', actorEmail);
+        }
+
+        await appendAuditLog(googleToken, sheetInit.spreadsheetId, {
+          action: 'SETUP_PASSWORD_ADMIN',
+          entityType: 'Auth',
+          entityId: firstUser.id,
+          summary: `ตั้งค่าบัญชีผู้ดูแล ${firstUser.username} บน Google Sheets สำเร็จ`,
+          actorEmail: `${firstUser.username} (${effectiveEmail})`,
+          detailsJson: JSON.stringify({ username: firstUser.username, role: firstUser.role }),
+        });
+
+        return {
+          status: 200 as const,
+          user: firstUser,
+          email: effectiveEmail,
+          timeoutMinutes: data.settings.sessionTimeoutMinutes,
+        };
+      });
+
+      if ('error' in createdResult) {
+        recordLoginFailure(`setup:${clientIp}`);
+        res.status(createdResult.status).json({ error: createdResult.error });
+        return;
+      }
+
+      clearLoginFailures(`setup:${clientIp}`);
+      ownerSpreadsheets.set(createdResult.email, {
+        spreadsheetId: sheetInit.spreadsheetId,
+        spreadsheetUrl: sheetInit.spreadsheetUrl,
+        customSelected: Boolean(requestedSpreadsheetId),
+      });
+
+      const session = createSessionToken(
+        createdResult.email,
+        createdResult.timeoutMinutes,
+        providedGoogleToken || undefined,
+        {
+          username: createdResult.user.username,
+          displayName: createdResult.user.displayName,
+          role: 'owner',
+          authMethod: 'password',
+        }
+      );
+
+      res.json({
+        sessionToken: session.token,
+        expiresAt: session.expiresAt,
+        email: createdResult.email,
+        name: createdResult.user.displayName,
+        picture: '',
+        username: createdResult.user.username,
+        role: 'owner',
+        authMethod: 'password',
+        spreadsheetId: sheetInit.spreadsheetId,
+        createdNewSpreadsheet: sheetInit.createdNew,
+      });
+    } catch (err: unknown) {
+      const e = err as Error & { status?: number };
+      res.status(e.status || 500).json({ error: e.message || 'ตั้งค่าบัญชีผู้ใช้ไม่สำเร็จ' });
+    }
+  });
+
+  app.post('/api/auth/password-login', async (req: Request, res: Response) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const username = normalizeUsername(req.body?.username);
+    const rateKey = `pwd:${clientIp}:${username || 'anon'}`;
+    const rl = checkLoginRateLimit(rateKey);
+    if (!rl.allowed) {
+      res.status(429).json({
+        error: `พยายามเข้าสู่ระบบผิดพลาดหลายครั้ง กรุณารออีก ${rl.retryAfterSec} วินาที`,
+      });
+      return;
+    }
+
+    try {
+      const password = String(req.body?.password || '');
+      const requestedSpreadsheetId =
+        typeof req.body?.spreadsheetId === 'string' ? req.body.spreadsheetId.trim() : undefined;
+
+      if (!username || !password) {
+        res.status(400).json({ error: 'กรุณากรอก Username และ Password' });
+        return;
+      }
+
+      const providedGoogleToken = extractGoogleToken(req, true);
+      let bridgeEmail = '';
+      if (providedGoogleToken) {
+        const firebaseIdToken =
+          typeof req.body?.firebaseIdToken === 'string' ? req.body.firebaseIdToken : undefined;
+        const identity = await verifyGoogleIdentity(firebaseIdToken, providedGoogleToken);
+        if (!identity || !isOwnerEmailAllowed(identity.email)) {
+          res.status(403).json({ error: 'บัญชี Google นี้ไม่ได้รับอนุญาตให้เข้าถึงไฟล์ร้าน' });
+          return;
+        }
+        bridgeEmail = identity.email;
+        setServerGoogleBridgeToken(providedGoogleToken, identity.email);
+      }
+
+      const googleToken = await resolveServerSheetAccessToken(providedGoogleToken);
+      if (!googleToken) {
+        res.status(400).json({
+          error:
+            'ยังไม่ได้เชื่อมต่อสิทธิ์ Google Sheets บนเซิร์ฟเวอร์ กรุณากดปุ่ม "เชื่อมต่อ Google Sheets ครั้งแรก" หรือตั้งค่า Service Account',
+          requiresGoogleBridge: true,
+        });
+        return;
+      }
+
+      const sheetInit = await withSheetLock(`pwdlogin_${requestedSpreadsheetId || 'default'}`, () =>
+        ensureSpreadsheetInitialized(
+          googleToken,
+          bridgeEmail || process.env.OWNER_EMAIL?.trim().toLowerCase() || '',
+          requestedSpreadsheetId
+        )
+      );
+
+      const { data, shopUsers } = await readAllSheetDataRaw(
+        googleToken,
+        sheetInit.spreadsheetId,
+        sheetInit.spreadsheetUrl
+      );
+
+      if (bridgeEmail && !isOwnerEmailAllowed(bridgeEmail, data.settings.ownerEmail)) {
+        res.status(403).json({
+          error: `บัญชี ${bridgeEmail} ไม่ใช่เจ้าของกิจการที่ลงทะเบียนไว้ (${data.settings.ownerEmail})`,
+        });
+        return;
+      }
+
+      let matchedUser: {
+        id: string;
+        username: string;
+        displayName: string;
+        role: ShopUserRole;
+      } | null = null;
+
+      const envAdmin = getEnvAdminCredentials();
+      if (
+        envAdmin &&
+        username === envAdmin.username &&
+        verifyEnvPasscode(password, envAdmin.passcode)
+      ) {
+        matchedUser = {
+          id: 'env_admin',
+          username: envAdmin.username,
+          displayName: envAdmin.username,
+          role: 'owner',
+        };
+      } else {
+        const found = shopUsers.find((u) => u.username === username);
+        if (found && verifyPassword(password, found.passwordHash)) {
+          if (!found.active) {
+            recordLoginFailure(rateKey);
+            res.status(403).json({ error: 'บัญชีผู้ใช้นี้ถูกปิดการใช้งานชั่วคราว กรุณาติดต่อเจ้าของร้าน' });
+            return;
+          }
+          matchedUser = {
+            id: found.id,
+            username: found.username,
+            displayName: found.displayName || found.username,
+            role: found.role,
+          };
+        }
+      }
+
+      if (!matchedUser) {
+        recordLoginFailure(rateKey);
+        if (!envAdmin && shopUsers.length === 0) {
+          res.status(401).json({
+            error: 'ยังไม่มีบัญชี User / Password ในระบบ กรุณาตั้งค่าบัญชีผู้ดูแลครั้งแรกก่อน',
+          });
+          return;
+        }
+        res.status(401).json({ error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
+        return;
+      }
+
+      clearLoginFailures(rateKey);
+      const effectiveEmail =
+        bridgeEmail ||
+        data.settings.ownerEmail ||
+        process.env.OWNER_EMAIL?.trim().toLowerCase() ||
+        `${matchedUser.username}@shop.local`;
+
+      ownerSpreadsheets.set(effectiveEmail, {
+        spreadsheetId: sheetInit.spreadsheetId,
+        spreadsheetUrl: sheetInit.spreadsheetUrl,
+        customSelected: Boolean(requestedSpreadsheetId),
+      });
+
+      const session = createSessionToken(
+        effectiveEmail,
+        data.settings.sessionTimeoutMinutes,
+        providedGoogleToken || undefined,
+        {
+          username: matchedUser.username,
+          displayName: matchedUser.displayName,
+          role: matchedUser.role,
+          authMethod: 'password',
+        }
+      );
+
+      await appendAuditLog(googleToken, sheetInit.spreadsheetId, {
+        action: 'USER_PASSWORD_LOGIN',
+        entityType: 'Auth',
+        entityId: matchedUser.id,
+        summary: `เข้าสู่ระบบด้วย User/Password: ${matchedUser.username} (${matchedUser.role})`,
+        actorEmail: `${matchedUser.username} (${effectiveEmail})`,
+        detailsJson: JSON.stringify({ username: matchedUser.username, role: matchedUser.role }),
+      });
+
+      res.json({
+        sessionToken: session.token,
+        expiresAt: session.expiresAt,
+        email: effectiveEmail,
+        name: matchedUser.displayName,
+        picture: '',
+        username: matchedUser.username,
+        role: matchedUser.role,
+        authMethod: 'password',
+        spreadsheetId: sheetInit.spreadsheetId,
+        createdNewSpreadsheet: sheetInit.createdNew,
+      });
+    } catch (err: unknown) {
+      const e = err as Error & { status?: number };
+      res.status(e.status || 500).json({ error: e.message || 'เข้าสู่ระบบไม่สำเร็จ' });
+    }
+  });
+
   app.post('/api/auth/logout', async (req: Request, res: Response) => {
     const token = extractSessionToken(req);
+    const session = verifySessionToken(token);
+    if (session?.authMethod === 'google') {
+      clearServerGoogleBridgeToken();
+    }
     revokeSessionToken(token);
     res.json({ ok: true });
   });
@@ -303,7 +749,15 @@ async function startServer() {
       res.status(401).json({ valid: false });
       return;
     }
-    res.json({ valid: true, email: session.email, expiresAt: session.expiresAt });
+    res.json({
+      valid: true,
+      email: session.email,
+      username: session.username,
+      name: session.displayName,
+      role: session.role,
+      authMethod: session.authMethod,
+      expiresAt: session.expiresAt,
+    });
   };
   app.get('/api/auth/verify', handleVerifySession);
   app.post('/api/auth/verify', handleVerifySession);
@@ -327,7 +781,7 @@ async function startServer() {
   app.get('/api/shop/data', requireOwnerSession, handleGetShopData);
   app.post('/api/shop/data', requireOwnerSession, handleGetShopData);
 
-  app.post('/api/shop/connect-spreadsheet', requireOwnerSession, async (req: AuthedRequest, res: Response) => {
+  app.post('/api/shop/connect-spreadsheet', requireOwnerSession, requireOwnerRole, async (req: AuthedRequest, res: Response) => {
     try {
       const targetIdInput =
         typeof req.body?.spreadsheetId === 'string' ? req.body.spreadsheetId.trim() : '';
@@ -342,14 +796,6 @@ async function startServer() {
       const init = await withSheetLock(`connect_${email}`, async () => {
         return ensureSpreadsheetInitialized(token, email, targetIdInput);
       });
-
-      const { data } = await readAllSheetDataRaw(token, init.spreadsheetId, init.spreadsheetUrl);
-      if (!isOwnerEmailAllowed(email, data.settings.ownerEmail)) {
-        res.status(403).json({
-          error: `สเปรดชีตนี้ลงทะเบียนเจ้าของเป็น ${data.settings.ownerEmail} ไม่ตรงกับบัญชีของคุณ`,
-        });
-        return;
-      }
 
       ownerSpreadsheets.set(email, {
         spreadsheetId: init.spreadsheetId,
@@ -1903,8 +2349,226 @@ async function startServer() {
     }
   });
 
+  // --- SHOP USERS (USER / PASSWORD ACCOUNTS IN GOOGLE SHEETS) ---
+  app.post('/api/shop/users', requireOwnerSession, requireOwnerRole, async (req: AuthedRequest, res: Response) => {
+    try {
+      const token = req.googleAccessToken!;
+      const spreadsheetId = req.spreadsheetId!;
+      const username = normalizeUsername(req.body?.username);
+      const displayName = String(req.body?.displayName || '').trim() || username;
+      const password = String(req.body?.password || '');
+      const role: ShopUserRole = req.body?.role === 'owner' ? 'owner' : 'staff';
+
+      const uErr = validateUsername(username);
+      if (uErr) {
+        res.status(400).json({ error: uErr });
+        return;
+      }
+      const pErr = validatePassword(password);
+      if (pErr) {
+        res.status(400).json({ error: pErr });
+        return;
+      }
+
+      const envAdmin = getEnvAdminCredentials();
+      if (envAdmin && envAdmin.username === username) {
+        res.status(400).json({ error: 'ชื่อผู้ใช้นี้ซ้ำกับบัญชีผู้ดูแลจากค่าสภาพแวดล้อมของเซิร์ฟเวอร์' });
+        return;
+      }
+
+      const summary = await withSheetLock(spreadsheetId, async (): Promise<ShopUserSummary> => {
+        const { shopUsers } = await readAllSheetDataRaw(token, spreadsheetId);
+        if (shopUsers.some((u) => u.username === username)) {
+          throw new Error(`ชื่อผู้ใช้ "${username}" มีอยู่ในระบบแล้ว`);
+        }
+
+        const now = new Date().toISOString();
+        const nextUser: ShopUserRecord = {
+          id: makeId('usr'),
+          username,
+          displayName,
+          role,
+          active: true,
+          passwordHash: hashPassword(password),
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        await upsertSettingValue(
+          token,
+          spreadsheetId,
+          'shopUsers',
+          JSON.stringify([...shopUsers, nextUser])
+        );
+
+        await appendAuditLog(token, spreadsheetId, {
+          action: 'CREATE_USER',
+          entityType: 'Users',
+          entityId: nextUser.id,
+          summary: `เพิ่มบัญชีผู้ใช้ ${nextUser.username} (${nextUser.role})`,
+          actorEmail: req.username ? `${req.username} (${req.ownerEmail})` : req.ownerEmail!,
+          detailsJson: JSON.stringify({
+            id: nextUser.id,
+            username: nextUser.username,
+            displayName: nextUser.displayName,
+            role: nextUser.role,
+          }),
+        });
+
+        return {
+          id: nextUser.id,
+          username: nextUser.username,
+          displayName: nextUser.displayName,
+          role: nextUser.role,
+          active: nextUser.active,
+          createdAt: nextUser.createdAt,
+          updatedAt: nextUser.updatedAt,
+        };
+      });
+
+      res.json(summary);
+    } catch (err: unknown) {
+      res.status(400).json({ error: (err as Error).message || 'เพิ่มบัญชีผู้ใช้ไม่สำเร็จ' });
+    }
+  });
+
+  app.put('/api/shop/users/:id', requireOwnerSession, requireOwnerRole, async (req: AuthedRequest, res: Response) => {
+    try {
+      const id = String(req.params.id);
+      const token = req.googleAccessToken!;
+      const spreadsheetId = req.spreadsheetId!;
+
+      const updated = await withSheetLock(spreadsheetId, async (): Promise<ShopUserSummary | null> => {
+        const { shopUsers } = await readAllSheetDataRaw(token, spreadsheetId);
+        const idx = shopUsers.findIndex((u) => u.id === id);
+        if (idx < 0) return null;
+
+        const existing = shopUsers[idx];
+        const nextDisplayName =
+          typeof req.body?.displayName === 'string' && req.body.displayName.trim()
+            ? req.body.displayName.trim()
+            : existing.displayName;
+        const nextRole: ShopUserRole =
+          req.body?.role === 'owner'
+            ? 'owner'
+            : req.body?.role === 'staff'
+              ? 'staff'
+              : existing.role;
+        const nextActive =
+          typeof req.body?.active === 'boolean' ? req.body.active : existing.active;
+        const nextPasswordRaw =
+          typeof req.body?.password === 'string' ? req.body.password : '';
+
+        let nextPasswordHash = existing.passwordHash;
+        if (nextPasswordRaw.length > 0) {
+          const pErr = validatePassword(nextPasswordRaw);
+          if (pErr) throw new Error(pErr);
+          nextPasswordHash = hashPassword(nextPasswordRaw);
+        }
+
+        const nextRecord: ShopUserRecord = {
+          ...existing,
+          displayName: nextDisplayName,
+          role: nextRole,
+          active: nextActive,
+          passwordHash: nextPasswordHash,
+          updatedAt: new Date().toISOString(),
+        };
+
+        const nextList = [...shopUsers];
+        nextList[idx] = nextRecord;
+
+        const activeOwnersAfter = nextList.filter((u) => u.role === 'owner' && u.active).length;
+        if (!getEnvAdminCredentials() && existing.role === 'owner' && existing.active && activeOwnersAfter === 0) {
+          throw new Error('ไม่สามารถปิดใช้งานหรือลดสิทธิ์ผู้ดูแล (Owner) คนสุดท้ายของระบบได้');
+        }
+
+        await upsertSettingValue(token, spreadsheetId, 'shopUsers', JSON.stringify(nextList));
+
+        await appendAuditLog(token, spreadsheetId, {
+          action: 'UPDATE_USER',
+          entityType: 'Users',
+          entityId: nextRecord.id,
+          summary: `แก้ไขบัญชีผู้ใช้ ${nextRecord.username}${nextPasswordRaw ? ' (เปลี่ยนรหัสผ่าน)' : ''}`,
+          actorEmail: req.username ? `${req.username} (${req.ownerEmail})` : req.ownerEmail!,
+          detailsJson: JSON.stringify({
+            id: nextRecord.id,
+            username: nextRecord.username,
+            displayName: nextRecord.displayName,
+            role: nextRecord.role,
+            active: nextRecord.active,
+            passwordChanged: Boolean(nextPasswordRaw),
+          }),
+        });
+
+        return {
+          id: nextRecord.id,
+          username: nextRecord.username,
+          displayName: nextRecord.displayName,
+          role: nextRecord.role,
+          active: nextRecord.active,
+          createdAt: nextRecord.createdAt,
+          updatedAt: nextRecord.updatedAt,
+        };
+      });
+
+      if (!updated) {
+        res.status(404).json({ error: 'ไม่พบบัญชีผู้ใช้นี้' });
+        return;
+      }
+      res.json(updated);
+    } catch (err: unknown) {
+      res.status(400).json({ error: (err as Error).message || 'แก้ไขบัญชีผู้ใช้ไม่สำเร็จ' });
+    }
+  });
+
+  app.delete('/api/shop/users/:id', requireOwnerSession, requireOwnerRole, async (req: AuthedRequest, res: Response) => {
+    try {
+      const id = String(req.params.id);
+      const token = req.googleAccessToken!;
+      const spreadsheetId = req.spreadsheetId!;
+
+      const result = await withSheetLock(spreadsheetId, async (): Promise<'not_found' | 'deleted'> => {
+        const { shopUsers } = await readAllSheetDataRaw(token, spreadsheetId);
+        const target = shopUsers.find((u) => u.id === id);
+        if (!target) return 'not_found';
+
+        if (req.username && target.username === req.username) {
+          throw new Error('ไม่สามารถลบบัญชีที่กำลังเข้าสู่ระบบอยู่ได้');
+        }
+
+        const nextList = shopUsers.filter((u) => u.id !== id);
+        const activeOwnersAfter = nextList.filter((u) => u.role === 'owner' && u.active).length;
+        if (!getEnvAdminCredentials() && target.role === 'owner' && target.active && activeOwnersAfter === 0) {
+          throw new Error('ไม่สามารถลบผู้ดูแล (Owner) คนสุดท้ายของระบบได้');
+        }
+
+        await upsertSettingValue(token, spreadsheetId, 'shopUsers', JSON.stringify(nextList));
+
+        await appendAuditLog(token, spreadsheetId, {
+          action: 'DELETE_USER',
+          entityType: 'Users',
+          entityId: target.id,
+          summary: `ลบบัญชีผู้ใช้ ${target.username}`,
+          actorEmail: req.username ? `${req.username} (${req.ownerEmail})` : req.ownerEmail!,
+          detailsJson: JSON.stringify({ id: target.id, username: target.username }),
+        });
+
+        return 'deleted';
+      });
+
+      if (result === 'not_found') {
+        res.status(404).json({ error: 'ไม่พบบัญชีผู้ใช้นี้' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      res.status(400).json({ error: (err as Error).message || 'ลบบัญชีผู้ใช้ไม่สำเร็จ' });
+    }
+  });
+
   // --- LEGACY & BACKUP JSON IMPORT ---
-  app.post('/api/shop/import-json', requireOwnerSession, async (req: AuthedRequest, res: Response) => {
+  app.post('/api/shop/import-json', requireOwnerSession, requireOwnerRole, async (req: AuthedRequest, res: Response) => {
     try {
       const rawPayload = req.body?.payload;
       const duplicatePolicy: DuplicatePolicy =

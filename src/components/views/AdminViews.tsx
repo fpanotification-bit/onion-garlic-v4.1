@@ -25,11 +25,17 @@ import { ConfirmModal, type ToastMessage } from '../ui/CommonUI';
 /* ===== SettingsView (ตั้งค่าข้อมูล) ===== */
 interface SettingsViewProps {
   data: ShopData;
+  currentEmail?: string;
   onRefresh: () => Promise<void>;
   notify: (type: ToastMessage['type'], text: string) => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ data, onRefresh, notify }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  data,
+  currentEmail,
+  onRefresh,
+  notify,
+}) => {
   // Product form
   const [prodName, setProdName] = useState('');
   const [prodUnitKg, setProdUnitKg] = useState('10');
@@ -390,17 +396,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ data, onRefresh, not
         </div>
 
         <div className="panel">
-          <h2>บัญชีอีเมลเจ้าของร้าน</h2>
+          <h2>บัญชี Gmail ที่เชื่อมต่อ</h2>
           <div className="notice">
-            เข้าสู่ระบบด้วยอีเมล Google โดยตรง (ไม่ต้องใช้รหัสผ่านร้าน)
+            เข้าสู่ระบบด้วยอีเมล Gmail โดยตรง (ไม่กำหนดอีเมลเจ้าของร้าน)
           </div>
           <div className="form-grid" style={{ marginTop: 12 }}>
             <div className="field">
-              <label>อีเมลที่ลงทะเบียนเป็นเจ้าของร้าน</label>
-              <input value={data.settings.ownerEmail || '-'} readOnly />
+              <label>บัญชี Gmail ที่กำลังใช้งาน</label>
+              <input value={currentEmail || data.settings.ownerEmail || '-'} readOnly />
             </div>
             <p className="muted" style={{ margin: 0 }}>
-              เฉพาะบัญชี Google ที่มีอีเมลตรงกับเจ้าของร้านจึงจะสามารถเข้าถึงและแก้ไขข้อมูลสเปรดชีตนี้ได้
+              บัญชี Gmail ใดก็ได้ที่ได้รับสิทธิ์เข้าถึงไฟล์ Google Sheets นี้สามารถเข้าสู่ระบบและใช้งานได้ทันที
             </p>
           </div>
         </div>

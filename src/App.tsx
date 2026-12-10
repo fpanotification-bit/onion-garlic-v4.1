@@ -20,8 +20,9 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import type { Bill, MenuId, ShopData } from './types/shop';
+import type { Bill, MenuId, ShopData, ShopUserRole } from './types/shop';
 import {
+  ApiError,
   api,
   setOnSessionExpired,
   setSessionToken,
@@ -89,6 +90,10 @@ export default function App() {
   const [authState, setAuthState] = useState<{
     authenticated: boolean;
     email: string;
+    name?: string;
+    username?: string;
+    role?: ShopUserRole;
+    authMethod?: 'google' | 'password';
     expiresAt: number;
   }>({ authenticated: false, email: '', expiresAt: 0 });
 
@@ -152,10 +157,13 @@ export default function App() {
     const unsubscribe = initGoogleAuth(
       undefined,
       () => {
-        setSessionToken(null);
-        setAuthState((prev) =>
-          prev.authenticated ? { authenticated: false, email: '', expiresAt: 0 } : prev
-        );
+        setAuthState((prev) => {
+          if (prev.authenticated && prev.authMethod === 'google') {
+            setSessionToken(null);
+            return { authenticated: false, email: '', expiresAt: 0 };
+          }
+          return prev;
+        });
       }
     );
     return () => {
@@ -183,7 +191,9 @@ export default function App() {
     } catch (err: unknown) {
       const msg = (err as Error).message || 'โหลดข้อมูลจาก Google Sheets ไม่สำเร็จ';
       setLoadError(msg);
-      notify('error', msg);
+      if (!(err instanceof ApiError && err.status === 401)) {
+        notify('error', msg);
+      }
     } finally {
       setLoadingData(false);
     }
@@ -191,12 +201,20 @@ export default function App() {
 
   const handleAuthenticated = async (info: {
     email: string;
+    name?: string;
+    username?: string;
+    role?: ShopUserRole;
+    authMethod?: 'google' | 'password';
     expiresAt: number;
     createdNewSpreadsheet: boolean;
   }) => {
     setAuthState({
       authenticated: true,
       email: info.email,
+      name: info.name,
+      username: info.username,
+      role: info.role || 'owner',
+      authMethod: info.authMethod || 'google',
       expiresAt: info.expiresAt,
     });
     if (info.createdNewSpreadsheet) {
@@ -264,7 +282,11 @@ export default function App() {
               </div>
               <div>
                 <div className="brand-title">หอม &amp; กระเทียม</div>
-                <small>{authState.email}</small>
+                <small>
+                  {authState.username
+                    ? `${authState.name || authState.username} (${authState.role === 'owner' ? 'Owner' : 'พนักงาน'})`
+                    : authState.email}
+                </small>
               </div>
             </div>
             <nav className="nav" aria-label="เมนูหลักร้านค้า">
@@ -451,6 +473,7 @@ export default function App() {
             {activeMenu === 'settings' && (
               <SettingsView
                 data={shopData}
+                currentEmail={authState.email}
                 onRefresh={fetchShopData}
                 notify={notify}
               />
@@ -475,7 +498,8 @@ export default function App() {
         ) : null}
 
         <div className="footer-note no-print">
-          บันทึกและอ่านข้อมูลออนไลน์ 100% บน Google Sheets ของบัญชี {authState.email} (ไม่พักข้อมูลไว้ที่เครื่อง) · ควรสำรอง JSON เป็นประจำ · เช็คสถานะแท็บได้ที่ จัดการข้อมูล
+          บันทึกและอ่านข้อมูลออนไลน์ 100% บน Google Sheets ของบัญชี{' '}
+          {authState.username ? `${authState.username} (${authState.email})` : authState.email} (ไม่พักข้อมูลไว้ที่เครื่อง) · ควรสำรอง JSON เป็นประจำ · เช็คสถานะแท็บได้ที่ จัดการข้อมูล
         </div>
       </main>
 

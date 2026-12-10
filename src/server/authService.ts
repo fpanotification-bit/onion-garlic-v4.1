@@ -1,21 +1,254 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import type { ShopUserRole } from '../types/shop.ts';
 
-interface ActiveSession {
+export interface ActiveSession {
   sessionId: string;
   email: string;
+  username?: string;
+  displayName?: string;
+  role: ShopUserRole;
+  authMethod: 'google' | 'password';
   issuedAt: number;
   expiresAt: number;
   googleAccessToken?: string;
 }
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+function loadOrCreateSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+  const secretFile = path.join(os.tmpdir(), '.onion_shop_session_secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = loadOrCreateSessionSecret();
 
 const activeSessions = new Map<string, ActiveSession>();
+const revokedSessionIds = new Set<string>();
+
+// In-memory bridge token updated when owner authenticates via Google on this server instance
+let serverBridgeGoogleToken: { token: string; expiresAt: number; email: string } | null = null;
+
+// Cached Google Service Account OAuth token
+let cachedServiceAccountToken: { token: string; expiresAt: number; clientEmail: string } | null =
+  null;
+
+// In-memory login failure rate limiter (10 failures / 10 min -> 5 min cooldown)
+const loginAttempts = new Map<string, { count: number; firstAt: number; lockedUntil: number }>();
+
+export function setServerGoogleBridgeToken(
+  token: string | undefined,
+  email: string
+): void {
+  if (!token) return;
+  serverBridgeGoogleToken = {
+    token,
+    email: email.toLowerCase().trim(),
+    expiresAt: Date.now() + 55 * 60 * 1000,
+  };
+}
+
+export function getServerGoogleBridgeToken(): string | null {
+  if (!serverBridgeGoogleToken) return null;
+  if (Date.now() > serverBridgeGoogleToken.expiresAt) {
+    serverBridgeGoogleToken = null;
+    return null;
+  }
+  return serverBridgeGoogleToken.token;
+}
+
+export function clearServerGoogleBridgeToken(): void {
+  serverBridgeGoogleToken = null;
+}
+
+export function checkLoginRateLimit(key: string): {
+  allowed: boolean;
+  retryAfterSec: number;
+} {
+  const rec = loginAttempts.get(key);
+  if (!rec) return { allowed: true, retryAfterSec: 0 };
+  const now = Date.now();
+  if (rec.lockedUntil > now) {
+    return { allowed: false, retryAfterSec: Math.ceil((rec.lockedUntil - now) / 1000) };
+  }
+  if (now - rec.firstAt > 10 * 60 * 1000) {
+    loginAttempts.delete(key);
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export function recordLoginFailure(key: string): void {
+  const now = Date.now();
+  const existing = loginAttempts.get(key);
+  if (!existing || now - existing.firstAt > 10 * 60 * 1000) {
+    loginAttempts.set(key, { count: 1, firstAt: now, lockedUntil: 0 });
+    return;
+  }
+  const nextCount = existing.count + 1;
+  loginAttempts.set(key, {
+    count: nextCount,
+    firstAt: existing.firstAt,
+    lockedUntil: nextCount >= 10 ? now + 5 * 60 * 1000 : 0,
+  });
+}
+
+export function clearLoginFailures(key: string): void {
+  loginAttempts.delete(key);
+}
+
+export function normalizeUsername(raw: unknown): string {
+  return String(raw || '').trim().toLowerCase();
+}
+
+export function validateUsername(username: string): string | null {
+  if (username.length < 3 || username.length > 40) {
+    return 'ชื่อผู้ใช้ (Username) ต้องมีความยาว 3–40 ตัวอักษร';
+  }
+  if (!/^[a-z0-9._@-]+$/.test(username)) {
+    return 'ชื่อผู้ใช้ใช้ได้เฉพาะตัวอักษรภาษาอังกฤษ ตัวเลข และ . _ @ - เท่านั้น';
+  }
+  return null;
+}
+
+export function validatePassword(password: string): string | null {
+  if (password.length < 6 || password.length > 128) {
+    return 'รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร (สูงสุด 128 ตัวอักษร)';
+  }
+  return null;
+}
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = String(storedHash || '').split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hexHash] = parts;
+  if (!salt || !hexHash) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(hexHash, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+export function getEnvAdminCredentials(): { username: string; passcode: string } | null {
+  const passcode = process.env.SHOP_ADMIN_PASSCODE?.trim();
+  if (!passcode) return null;
+  const username = (process.env.SHOP_ADMIN_USERNAME || 'admin').trim().toLowerCase();
+  return { username: username || 'admin', passcode };
+}
+
+export function verifyEnvPasscode(inputPasscode: string, expectedPasscode: string): boolean {
+  const a = crypto.createHash('sha256').update(inputPasscode).digest();
+  const b = crypto.createHash('sha256').update(expectedPasscode).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+interface ServiceAccountConfig {
+  client_email: string;
+  private_key: string;
+  token_uri?: string;
+}
+
+export function getServiceAccountInfo(): { configured: boolean; clientEmail: string } {
+  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!raw) return { configured: false, clientEmail: '' };
+  try {
+    const parsed = JSON.parse(raw) as Partial<ServiceAccountConfig>;
+    if (parsed.client_email && parsed.private_key) {
+      return { configured: true, clientEmail: parsed.client_email };
+    }
+  } catch {
+    // ignore malformed JSON
+  }
+  return { configured: false, clientEmail: '' };
+}
+
+export async function getServiceAccountAccessToken(): Promise<string | null> {
+  const raw = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!raw) return null;
+
+  let cfg: ServiceAccountConfig;
+  try {
+    cfg = JSON.parse(raw) as ServiceAccountConfig;
+  } catch {
+    return null;
+  }
+  if (!cfg.client_email || !cfg.private_key) return null;
+
+  if (
+    cachedServiceAccountToken &&
+    cachedServiceAccountToken.clientEmail === cfg.client_email &&
+    Date.now() < cachedServiceAccountToken.expiresAt - 60_000
+  ) {
+    return cachedServiceAccountToken.token;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const tokenUri = cfg.token_uri || 'https://oauth2.googleapis.com/token';
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claim = Buffer.from(
+    JSON.stringify({
+      iss: cfg.client_email,
+      scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
+      aud: tokenUri,
+      exp: nowSec + 3600,
+      iat: nowSec,
+    })
+  ).toString('base64url');
+
+  const signingInput = `${header}.${claim}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(signingInput);
+  signer.end();
+  const signature = signer.sign(cfg.private_key.replace(/\\n/g, '\n')).toString('base64url');
+  const assertion = `${signingInput}.${signature}`;
+
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+    assertion,
+  });
+
+  const res = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  if (!res.ok) {
+    return null;
+  }
+  const tokenJson = (await res.json()) as { access_token?: string; expires_in?: number };
+  if (!tokenJson.access_token) return null;
+
+  cachedServiceAccountToken = {
+    token: tokenJson.access_token,
+    expiresAt: Date.now() + Number(tokenJson.expires_in || 3600) * 1000,
+    clientEmail: cfg.client_email,
+  };
+  return tokenJson.access_token;
+}
 
 function getFirebaseApiKey(): string {
   try {
@@ -95,7 +328,13 @@ export async function verifyGoogleIdentity(
 export function createSessionToken(
   email: string,
   timeoutMinutes = 480,
-  googleAccessToken?: string
+  googleAccessToken?: string,
+  options?: {
+    username?: string;
+    displayName?: string;
+    role?: ShopUserRole;
+    authMethod?: 'google' | 'password';
+  }
 ): {
   token: string;
   expiresAt: number;
@@ -108,14 +347,27 @@ export function createSessionToken(
   activeSessions.set(sessionId, {
     sessionId,
     email: email.toLowerCase().trim(),
+    username: options?.username,
+    displayName: options?.displayName,
+    role: options?.role || 'owner',
+    authMethod: options?.authMethod || 'google',
     issuedAt,
     expiresAt,
     googleAccessToken,
   });
 
-  const payload = Buffer.from(JSON.stringify({ sid: sessionId, email, exp: expiresAt })).toString(
-    'base64url'
-  );
+  const payload = Buffer.from(
+    JSON.stringify({
+      sid: sessionId,
+      email: email.toLowerCase().trim(),
+      uname: options?.username,
+      dname: options?.displayName,
+      role: options?.role || 'owner',
+      auth: options?.authMethod || 'google',
+      iat: issuedAt,
+      exp: expiresAt,
+    })
+  ).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return {
     token: `${payload}.${sig}`,
@@ -150,16 +402,42 @@ export function verifySessionToken(token: string | undefined): ActiveSession | n
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       sid?: string;
       email?: string;
+      uname?: string;
+      dname?: string;
+      role?: ShopUserRole;
+      auth?: 'google' | 'password';
+      iat?: number;
       exp?: number;
     };
-    if (!parsed.sid || !parsed.exp) return null;
-    const session = activeSessions.get(parsed.sid);
-    if (!session) return null;
-    if (Date.now() > session.expiresAt) {
+    if (!parsed.sid || !parsed.email || !parsed.exp) return null;
+    if (revokedSessionIds.has(parsed.sid)) return null;
+    if (Date.now() > parsed.exp) {
       activeSessions.delete(parsed.sid);
       return null;
     }
-    return session;
+
+    const session = activeSessions.get(parsed.sid);
+    if (session) {
+      if (Date.now() > session.expiresAt) {
+        activeSessions.delete(parsed.sid);
+        return null;
+      }
+      return session;
+    }
+
+    // Reconstruct verified session after server restart while still within valid expiry
+    const restored: ActiveSession = {
+      sessionId: parsed.sid,
+      email: parsed.email.toLowerCase().trim(),
+      username: parsed.uname,
+      displayName: parsed.dname,
+      role: parsed.role === 'staff' ? 'staff' : 'owner',
+      authMethod: parsed.auth === 'password' ? 'password' : 'google',
+      issuedAt: Number(parsed.iat || Date.now()),
+      expiresAt: parsed.exp,
+    };
+    activeSessions.set(parsed.sid, restored);
+    return restored;
   } catch {
     return null;
   }
@@ -174,6 +452,7 @@ export function revokeSessionToken(token: string | undefined): void {
       sid?: string;
     };
     if (parsed.sid) {
+      revokedSessionIds.add(parsed.sid);
       activeSessions.delete(parsed.sid);
     }
   } catch {
@@ -181,14 +460,11 @@ export function revokeSessionToken(token: string | undefined): void {
   }
 }
 
-export function isOwnerEmailAllowed(email: string, sheetOwnerEmail?: string): boolean {
+export function isOwnerEmailAllowed(email: string, _sheetOwnerEmail?: string): boolean {
   const normalized = email.toLowerCase().trim();
   const envOwner = process.env.OWNER_EMAIL?.trim().toLowerCase();
   if (envOwner) {
     return normalized === envOwner;
   }
-  if (sheetOwnerEmail && sheetOwnerEmail.trim().length > 0) {
-    return normalized === sheetOwnerEmail.trim().toLowerCase();
-  }
-  return true;
+  return Boolean(normalized);
 }
